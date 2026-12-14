@@ -1,0 +1,106 @@
+#PostGreSQL配置
+PG_SERVER:
+  pg_server_addr: ""
+  pg_database: "cmdb"
+  pg_username: "cmdb"
+  pg_password: ""
+
+  pg_server_port: 5432
+  max_open_conns: 50          # 最大打开连接数 (默认50，高并发可调到100)
+  max_idle_conns: 20          # 最大空闲连接数 (默认20)
+  conn_max_lifetime_min: 30   # 连接最大生命周期(分钟，默认30)
+  conn_max_idle_time_min: 10  # 连接最大空闲时间(分钟，默认10)
+
+# 部署环境
+ENV:
+  cmdb_env: Test # 环境
+
+# CMDB 后端监听地址：端口/自调地址的全局唯一来源
+# 改端口后，后端自调、安装弹窗的「后端直连」候选、Agent 回调地址都会自动跟随，不需要再改代码
+SERVER:
+  listen_addr: "0.0.0.0"
+  port: 5003
+
+# CMDB 调度器配置
+SCHEDULER:
+  # 多机部署时定义此处，比如部署一台就是0 第二台就是1 以此类推
+  shard_id: 0            # 分片编号 (0~127)，多机部署时每台机器配置不同的值
+  # 任务调度器并发
+  max_concurrent_tasks: 20  # 最大并发任务数；须 ≤ 上面的 PG_SERVER.max_open_conns（本文件为 50），否则任务会排队等连接，启动日志会告警
+  poll_interval_sec: 30     # 轮询间隔（秒）；槽位满时按槽位释放补发轮询，不再干等这一周期
+  lock_ttl_sec: 60          # 任务锁 TTL（秒）
+  task_timeout_min: 30      # 【旧键，兼容保留】任务超时（分钟）；EXEC_TIMEOUT.task_sec 一旦配置就以 task_sec 为准
+  max_retries: 3            # 最大重试次数
+  redis_addr: ""  # 127.0.0.1:6379
+  redis_password: ""
+  redis_db: 0
+
+# ============================================================================
+# 执行超时统一配置（单位：秒）
+# 平台上所有「跑脚本 / 下发命令 / 周期任务」的超时都从这里取值，代码里不再写死。
+# 整段可以省略，也可以只写想改的几个键；省略或填 0 时使用下面注释里的默认值，
+# 默认值与统一配置之前各路径的实际行为一致，因此不改配置时平台表现不变。
+# 启动日志会打印「执行超时配置(文件名): ...」，可直接核对生效值。
+# ============================================================================
+EXEC_TIMEOUT:
+  # ---- 工具库 / 定时任务 / 工具编排 / 字段值转换 ----
+  script_debug_sec: 1800      # 工具库脚本执行与调试：本地、远程 SSH、Agent 三种方式共用（默认300）
+  task_sec: 1800              # 定时任务与任务管理：脚本单次执行超时 + 任务级 deadline（默认600）
+  # 未配置时回落到旧键 SCHEDULER.task_timeout_min（分钟），两者都没配才用默认值
+  workflow_sec: 1800         # 工具编排：一次流程执行的超时（默认1800），按「执行段」计算
+  # 注意：编排原先没有任何超时，脚本挂死会永久占用协程，现在到点会被终止并记为失败
+  # 定时器节点的等待时间不计入这里：等到明天不算超时，等待结束后重新计时
+  workflow_node_sec: 300     # 工具编排：单个脚本节点 / 条件判断节点的执行超时（默认300，同样原先无超时）
+  display_script_sec: 300     # 字段值转换脚本（模型字段的数据处理脚本）执行超时（默认10）
+  # 页面上的「测试」按钮与生产读写走同一个值，不会出现「测试能过、线上超时」
+
+  # ---- 远程 / Agent 执行 ----
+  ssh_exec_sec: 1800          # 远程 SSH 命令的执行超时（建连成功之后），巡检、依赖包下发、探测都受它约束（默认300）
+  # 注意：这里不管建连超时，建连由各功能自己的连接超时决定
+  agent_exec_sec: 1800        # 服务端下发给 Agent 执行时的 timeout，以及等待 Agent 返回的 HTTP 窗口（该值+30秒）（默认300）
+  # Agent 自身还有 agent.yaml 的 executor.timeout，两者取先到的那个
+  host_inspect_sec: 1800      # 主机巡检 / 连通性检查：本地巡检脚本与远程会话的执行超时（默认120）
+
+  # ---- 周期性任务 ----
+  inspection_sec: 1800        # 巡检中心：巡检任务配置里没写 timeout 时的兜底执行超时（默认300；任务里填了则以任务为准）
+  asset_discovery_sec: 1800   # 资产发现：资产脚本执行、模型实例写入、异步作业轮询的单次超时（默认300）
+  probe_sec: 5               # 监控探测：探测模版/探测策略没填 timeout 时的兜底超时（默认5）
+  metric_script_sec: 300      # 指标清洗规则脚本、探测结果映射脚本的执行超时（默认60，原先无超时）
+  field_alert_sec: 300        # 字段告警：单轮到期检测与通知发送的执行窗口（默认25）
+  async_job_sec: 1800        # 异步作业（批量导入/删除等后台长任务）单轮与单作业的执行超时（默认1800）
+  validity_sec: 1800          # 时效管理：时效规则校验脚本的执行超时（默认600）
+  agent_build_sec: 300       # Agent 二进制编译（服务端 go build）超时（默认300）
+
+# 全栈监控服务
+SURVEILLANCE:
+  log_level: "info"
+  data_refresh_sec: 30
+  # 指标检查并发
+  metric_checker_concurrency: 20  # 指标检查并发数 (默认20，高并发可调到50)
+
+# 私钥加密密钥（AES-256-GCM，32位随机 base64，生产环境请更换）
+# 生成: openssl rand -base64 32
+# 流程：用户在巡检中心通过主机选择器（host picker）选择目标时，CMDB 用这个 key 对存库的密码/私钥进行 AES-256-GCM 解密后返回
+ENCRYPTION_KEY: 'CHANGE_ME_TO_A_RANDOM_32BYTE_BASE64_KEY=='
+
+# 方舟(ARK)三方登录对接配置
+ARK:
+  enabled: true                                       # 是否启用"方舟登录"入口（前端登录页会显示对应 tab）
+  base_url: ""         # 方舟认证服务地址（用户填写）
+  login_path: "login"                                 # 账密认证接口路径，拼接到 base_url 之后
+  timeout_sec: 10                                     # 请求三方接口超时（秒）
+  auto_create_user: true                              # 方舟首次登录成功后，是否在 CMDB 自动创建同名本地用户
+
+# 登录会话（Bearer Token）配置
+SESSION:
+  ttl_hours: 168                                      # Token 有效期（小时），默认 168=7天；改动后重启或下次同步生效
+
+# Agent端口
+Agent:
+  agent_port: 5004
+  data_report: true   # 是否开启agent数据上报
+
+# Agent 产物目录（cmdb-agent 二进制 / VERSION / 配置模板存放路径），启动时自动维护
+# 不确定如何填写时，可以填写 agent，服务器启动会自动回填
+# AGENT_DIR: "agent"
+AGENT_DIR: "agent"

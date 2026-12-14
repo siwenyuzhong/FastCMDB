@@ -1,0 +1,179 @@
+{
+  "version": "1.0",
+  "fields": [
+    {
+      "key": "cpu_usage_percent",
+      "name": "CPU使用率",
+      "unit": "%",
+      "type": "chart",
+      "group": "cpu_memory",
+      "category": "cpu"
+    },
+    {
+      "key": "memory_usage_percent",
+      "name": "内存使用率",
+      "unit": "%",
+      "type": "chart",
+      "group": "cpu_memory",
+      "category": "memory"
+    },
+    {
+      "key": "disk_usage_percent",
+      "name": "磁盘使用率",
+      "unit": "%",
+      "type": "chart",
+      "group": "disk",
+      "category": "disk"
+    },
+    {
+      "key": "load_avg_1",
+      "name": "1分钟负载",
+      "type": "chart",
+      "group": "load",
+      "category": "cpu"
+    },
+    {
+      "key": "load_avg_5",
+      "name": "5分钟负载",
+      "type": "chart",
+      "group": "load",
+      "category": "cpu"
+    },
+    {
+      "key": "load_avg_15",
+      "name": "15分钟负载",
+      "type": "chart",
+      "group": "load",
+      "category": "cpu"
+    },
+    {
+      "key": "cpu_count",
+      "name": "CPU核心数",
+      "unit": "cores",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "cpu_vendor",
+      "name": "CPU厂商",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "hostname",
+      "name": "主机名",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "mac_address",
+      "name": "MAC地址",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "os",
+      "name": "操作系统",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "os_version",
+      "name": "操作系统版本",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "kernel_version",
+      "name": "内核版本",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "arch",
+      "name": "系统架构",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "memory_total",
+      "name": "总内存",
+      "unit": "bytes",
+      "type": "info",
+      "category": "memory"
+    },
+    {
+      "key": "memory_used",
+      "name": "已用内存",
+      "unit": "bytes",
+      "type": "info",
+      "category": "memory"
+    },
+    {
+      "key": "memory_free",
+      "name": "空闲内存",
+      "unit": "bytes",
+      "type": "info",
+      "category": "memory"
+    },
+    {
+      "key": "disk_partitions",
+      "name": "磁盘分区",
+      "type": "list",
+      "category": "disk"
+    },
+    {
+      "key": "disk_total",
+      "name": "磁盘总容量",
+      "unit": "bytes",
+      "type": "info",
+      "category": "disk"
+    },
+    {
+      "key": "disk_used",
+      "name": "已用磁盘",
+      "unit": "bytes",
+      "type": "info",
+      "category": "disk"
+    },
+    {
+      "key": "disk_free",
+      "name": "可用磁盘",
+      "unit": "bytes",
+      "type": "info",
+      "category": "disk"
+    },
+    {
+      "key": "network_rx_bytes",
+      "name": "接收流量",
+      "unit": "bytes",
+      "type": "info",
+      "category": "network"
+    },
+    {
+      "key": "network_tx_bytes",
+      "name": "发送流量",
+      "unit": "bytes",
+      "type": "info",
+      "category": "network"
+    },
+    {
+      "key": "network_interfaces",
+      "name": "网络接口数",
+      "type": "info",
+      "category": "network"
+    },
+    {
+      "key": "mac_mac",
+      "name": "MAC电脑mac地址",
+      "type": "info",
+      "category": "system"
+    },
+    {
+      "key": "memory_size_gb",
+      "name": "内存大小(GB)",
+      "type": "info",
+      "category": "memory"
+    }
+  ]
+}

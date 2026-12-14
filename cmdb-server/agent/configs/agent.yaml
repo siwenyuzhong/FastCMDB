@@ -1,0 +1,45 @@
+agent:
+    id: ce8721a6-3ddb-5605-b6cb-e5b59ea4ff82
+    device_id: 0
+    port: 5004
+    log_level: info
+    log_file: ./logs/agent.log
+    data_dir: data
+cmdb:
+    server_url: http://127.0.0.1:5003
+    token: ""
+    heartbeat_interval: 30
+    report_interval: 60
+    connect_timeout: 10
+collector:
+    interval: 30
+    enabled:
+        - cpu
+        - memory
+        - disk
+        - network
+        - system
+    scripts: []
+    fields_path: ""
+    models_dir: models
+executor:
+    script_dir: scripts
+    python_path: python3
+    timeout: 300
+    max_concurrent: 10
+security:
+    allowed_types:
+        - python
+        - shell
+        - py
+        - sh
+        - bash
+        - powershell
+        - ps1
+        - bat
+        - cmd
+    allowed_dirs: []
+    enable_filter: true
+update:
+    enabled: true
+    check_interval: 60

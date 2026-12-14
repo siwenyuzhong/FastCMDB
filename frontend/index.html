@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <!-- 品牌标题与站点图标不做任何兜底：未配置 LOGIN_PAGE 时保持中性占位，
+         由 main.jsx / App.jsx 在拿到后端配置后再写 document.title 与 link[rel=icon] -->
+    <title>CMDB</title>
+    <!-- 图标与字体均本地自托管（bootstrap-icons 走 npm、Inter/JetBrains Mono 见 src/assets/fonts.css），
+         不再引用 jsdelivr / fonts.googleapis.com 外链，避免无外网环境 Safari preconnect 超时阻塞渲染 -->
+    <script src="/env.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="src/main.jsx"></script>
+</body>
+</html>

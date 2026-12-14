@@ -1,0 +1,21 @@
+backup/
+tools/
+发版/
+运维工单/
+cmdb-server/100.92.yaml
+frontend/node_modules/
+
+# 敏感配置（含数据库账号/密码）
+cmdb-server/local_config.yaml
+
+# 编译产物 / 运行时生成物
+cmdb-server/dist/
+cmdb-server/logs/
+cmdb-server/uploads/
+cmdb-server/agent/logs/
+
+# 编辑器 / 系统文件
+.idea/
+.DS_Store
+__pycache__/
+*.pyc

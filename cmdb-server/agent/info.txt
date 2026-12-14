@@ -1,0 +1,700 @@
+CMDB Agent 实现总结
+====================
+
+1. Agent目录结构 (cmdb-server/agent/，agent 模块已整体迁移至 cmdb-server 内，与产物目录合一)
+------------------------
+cmdb-server/agent/
+├── cmd/agent/main.go          # 入口文件
+├── internal/
+│   ├── config/config.go       # 配置管理
+│   ├── agent/agent.go         # Agent核心协调
+│   ├── heartbeat/heartbeat.go # 心跳模块
+│   ├── collector/collector.go # 数据采集模块
+│   ├── executor/executor.go   # 脚本执行模块
+│   ├── handler/               # HTTP处理器
+│   └── server/server.go       # HTTP服务器
+├── configs/agent.yaml         # 配置文件
+├── deploy/                    # 部署脚本
+│   ├── linux/install.sh
+│   └── windows/install.bat
+├── scripts/examples/          # 示例脚本
+├── vendor/                    # 内置依赖（go mod vendor，支持无网络在线编译）
+├── build.sh                   # 一键构建各平台二进制（可选，服务端可自动在线编译）
+├── VERSION                    # 当前 agent 版本（服务端下载/自更新据此判断是否重新编译）
+├── cmdb-agent-<os>-<arch>     # 平台二进制产物 + .version 版本戳
+├── go.mod
+└── go.sum
+
+2. 核心功能
+------------
+| 功能     | 说明                                           |
+|----------|------------------------------------------------|
+| 心跳     | 定时向CMDB上报心跳，支持可配置间隔             |
+| 数据采集 | 采集CPU、内存、磁盘、网络等系统信息            |
+| 脚本执行 | 支持Python/Shell/PowerShell脚本本地执行        |
+| 远程调度 | 接收CMDB下发的脚本执行任务                     |
+| 跨平台   | 支持Linux/macOS/Windows部署                    |
+
+3. Agent API接口 (端口5008)
+----------------------------
+| 方法 | 路径                 | 说明           |
+|------|----------------------|----------------|
+| GET  | /api/v1/status       | Agent状态      |
+| POST | /api/v1/exec         | 执行脚本       |
+| GET  | /api/v1/exec/task/:id| 查询任务状态   |
+| GET  | /health              | 健康检查       |
+
+4. CMDB服务端新增API (端口5003)
+--------------------------------
+| 方法   | 路径                  | 说明             |
+|--------|-----------------------|------------------|
+| POST   | /api/agents/heartbeat | Agent心跳上报    |
+| POST   | /api/agents/report    | Agent数据上报    |
+| GET    | /api/agents           | Agent列表        |
+| GET    | /api/agents/:id       | Agent详情        |
+| DELETE | /api/agents/:id       | 删除Agent        |
+| POST   | /api/agents/:id/exec  | 向Agent下发执行任务 |
+
+5. 数据库表结构
+----------------
+
+5.1 agents表 (Agent注册信息)
+-----------------------------
+存储Agent的注册信息和在线状态，心跳数据写入此表。
+
+CREATE TABLE agents (
+    id TEXT PRIMARY KEY,                    -- 内部ID
+    agent_id TEXT NOT NULL UNIQUE,          -- Agent唯一标识
+    hostname TEXT NOT NULL DEFAULT '',      -- 主机名
+    ip TEXT NOT NULL DEFAULT '',            -- IP地址
+    os TEXT NOT NULL DEFAULT '',            -- 操作系统 (linux/darwin/windows)
+    os_version TEXT DEFAULT '',             -- 操作系统版本
+    arch TEXT DEFAULT '',                   -- 架构 (amd64/arm64)
+    agent_version TEXT DEFAULT '',          -- Agent版本号
+    status TEXT DEFAULT 'offline',          -- 状态 (online/offline)
+    last_heartbeat TIMESTAMPTZ,            -- 最后心跳时间
+    created_at TIMESTAMPTZ DEFAULT NOW(),  -- 创建时间
+    updated_at TIMESTAMPTZ DEFAULT NOW()   -- 更新时间
+);
+
+5.2 agent_data_reports表 (Agent采集数据)
+------------------------------------------
+存储Agent上报的CPU/内存/磁盘/网络等指标数据。
+
+CREATE TABLE agent_data_reports (
+    id TEXT PRIMARY KEY,                    -- 内部ID
+    agent_id TEXT NOT NULL,                 -- 关联的Agent ID
+    hostname TEXT DEFAULT '',               -- 主机名
+    data JSONB DEFAULT '{}',               -- 采集数据 (JSON格式)
+    created_at TIMESTAMPTZ DEFAULT NOW()   -- 上报时间
+);
+
+6. 数据流向
+------------
+┌─────────────────────────────────────────────────────────────────┐
+│                          Agent (端口5008)                        │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐       │
+│  │ 心跳模块 │  │ CPU采集  │  │ 内存采集 │  │ 磁盘采集 │  ...  │
+│  └────┬─────┘  └────┬─────┘  └────┬─────┘  └────┬─────┘       │
+│       │              │              │              │             │
+│       └──────────────┴──────────────┴──────────────┘             │
+│                              │                                   │
+└──────────────────────────────┼───────────────────────────────────┘
+                               │
+                               ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                      CMDB Server (端口5003)                      │
+│  ┌─────────────────────────────────────────────────────────────┐│
+│  │                    /api/agents/heartbeat                    ││
+│  │                           │                                 ││
+│  │                           ▼                                 ││
+│  │                    ┌─────────────┐                          ││
+│  │                    │  agents 表  │ ← 心跳数据               ││
+│  │                    └─────────────┘                          ││
+│  ├─────────────────────────────────────────────────────────────┤│
+│  │                    /api/agents/report                        ││
+│  │                           │                                 ││
+│  │                           ▼                                 ││
+│  │                ┌──────────────────────┐                     ││
+│  │                │ agent_data_reports表 │ ← 采集数据           ││
+│  │                └──────────────────────┘                     ││
+│  └─────────────────────────────────────────────────────────────┘│
+└─────────────────────────────────────────────────────────────────┘
+
+7. data字段示例 (agent_data_reports表)
+----------------------------------------
+{
+  "agent_id": "550e8400-e29b-41d4-a716-446655440000",
+  "hostname": "web-server-01",
+  "timestamp": "2024-01-01T12:00:00Z",
+  "data": {
+    "cpu_count": 8,
+    "cpu_usage_percent": 45.23,
+    "load_avg_1": 1.23,
+    "load_avg_5": 0.89,
+    "load_avg_15": 0.67,
+    "memory_total": 17179869184,
+    "memory_used": 12884901888,
+    "memory_free": 4294967296,
+    "memory_usage_percent": 75.0,
+    "disk_total": 500107862016,
+    "disk_used": 350075503360,
+    "disk_free": 150032358656,
+    "disk_usage_percent": 70.0,
+    "network_rx_bytes": 1234567890,
+    "network_tx_bytes": 9876543210,
+    "network_interfaces": 3,
+    "hostname": "web-server-01",
+    "go_version": "go1.24",
+    "os": "linux",
+    "arch": "amd64",
+    "collect_time": "2024-01-01T12:00:00Z"
+  }
+}
+
+8. 配置文件说明 (configs/agent.yaml)
+--------------------------------------
+
+8.1 必须修改
+-------------
+cmdb:
+  # 修改为CMDB服务端实际地址
+  server_url: "http://你的CMDB地址:5003"
+
+8.2 按需修改
+-------------
+| 配置项                        | 说明                    | 默认值      |
+|-------------------------------|-------------------------|-------------|
+| agent.port                    | Agent监听端口           | 5008        |
+| cmdb.server_url               | CMDB服务地址            | http://127.0.0.1:5003 |
+| cmdb.heartbeat_interval       | 心跳间隔(秒)            | 30          |
+| cmdb.report_interval          | 数据上报间隔(秒)        | 60          |
+| executor.python_path          | Python解释器路径         | python3     |
+| executor.timeout              | 脚本执行超时(秒)        | 300         |
+
+8.3 完整配置示例
+-----------------
+agent:
+  port: 5008
+  log_level: "info"
+
+cmdb:
+  server_url: "http://192.168.1.100:5003"  # ← 修改这里
+  heartbeat_interval: 30
+  report_interval: 60
+  connect_timeout: 10
+
+collector:
+  interval: 30
+  enabled:
+    - cpu
+    - memory
+    - disk
+    - network
+    - system
+
+executor:
+  script_dir: "scripts"
+  python_path: "python3"  # Linux用python3，Windows可能需要完整路径
+  timeout: 300
+  max_concurrent: 10
+
+security:
+  allowed_types: ["python", "shell", "py", "sh", "bash", "powershell", "ps1"]
+  allowed_dirs: []
+  enable_filter: true
+
+8.4 配置说明
+-------------
+- agent.id        - 首次启动生成，无需手动配置
+- cmdb.token      - CMDB未开启认证可留空
+- log_file        - 留空只输出控制台，设置路径同时写入文件和控制台
+                    示例: "logs/agent.log" 写入logs目录
+- log_level       - 日志级别: debug/info/warn/error
+- executor.python_path - Linux用python3，Windows需指定完整路径
+
+9. 使用方式
+------------
+# 编译agent (默认版本1.0.0)
+cd cmdb-server/agent
+go build -o cmdb-agent ./cmd/agent/
+
+# 编译agent (指定版本号；不写则用代码里的默认版本，正式发布以 VERSION 文件为准)
+go build -ldflags "-X main.version=1.0.2" -o cmdb-agent ./cmd/agent/
+
+# 查看版本
+./cmdb-agent -version
+
+# 启动agent
+./cmdb-agent -config configs/agent.yaml
+
+# Linux部署
+sudo bash deploy/linux/install.sh
+
+# Windows部署
+deploy\windows\install.bat
+
+10. 依赖说明
+-------------
+Agent只依赖:
+- Go标准库
+- gopkg.in/yaml.v3 (配置解析)
+- github.com/gorilla/mux (HTTP路由)
+- github.com/google/uuid (UUID生成)
+
+无外部数据库、Redis等依赖，可独立部署运行。
+依赖已通过 go mod vendor 内置于 agent/vendor/，服务端在线编译无需访问外网。
+
+11. 安全配置
+-------------
+security:
+  allowed_types: ["python", "shell", "py", "sh", "bash", "powershell", "ps1"]
+  allowed_dirs: []        # 脚本白名单目录
+  enable_filter: true     # 启用命令过滤
+
+12. 平台支持
+--------------
+| 平台     | 状态 | 数据采集支持                    |
+|----------|------|---------------------------------|
+| Linux    | ✅   | CPU/内存/磁盘/网络/系统 完整支持 |
+| macOS    | ✅   | CPU/内存/磁盘/网络/系统 完整支持 |
+| Windows  | ✅   | 基础支持（需扩展WMI采集）       |
+
+macOS数据采集实现:
+- CPU: sysctl获取load average, top获取CPU使用率
+- 内存: sysctl获取总内存, vm_stat获取内存使用
+- 磁盘: df命令获取磁盘使用
+- 网络: netstat获取网络流量
+
+13. 脚本执行支持
+------------------
+
+13.1 支持的脚本类型
+---------------------
+| 类型      | script_type值          | 支持平台         |
+|-----------|------------------------|------------------|
+| Python    | python, py             | Linux/macOS/Win  |
+| Shell     | shell, sh, bash        | Linux/macOS      |
+| PowerShell| powershell, ps1        | Windows          |
+
+13.2 脚本执行请求示例
+-----------------------
+POST /api/v1/exec
+
+# Python脚本
+{
+  "task_id": "test-001",
+  "script_type": "python",
+  "content": "import os\nprint('CPU:', os.cpu_count())",
+  "params": {"env": "prod"},
+  "timeout": 30
+}
+
+# Shell脚本
+{
+  "task_id": "test-002",
+  "script_type": "bash",
+  "content": "echo $HOSTNAME && uptime",
+  "params": {"region": "cn-east"}
+}
+
+# PowerShell脚本
+{
+  "task_id": "test-003",
+  "script_type": "powershell",
+  "content": "Get-Process | Select-Object -First 5 Name, CPU, Memory",
+  "params": {"server": "web01"}
+}
+
+13.3 脚本执行响应示例
+-----------------------
+{
+  "success": true,
+  "data": {
+    "task_id": "test-001",
+    "status": "completed",
+    "stdout": "CPU: 8\n",
+    "stderr": "",
+    "exit_code": 0,
+    "started_at": "2024-01-01T12:00:00Z",
+    "finished_at": "2024-01-01T12:00:01Z",
+    "duration_ms": 1000
+  }
+}
+
+13.4 参数传递方式
+-------------------
+Agent会自动将params参数注入为环境变量，脚本中可通过环境变量读取：
+
+| 脚本类型   | 参数读取方式                           |
+|------------|----------------------------------------|
+| Python     | os.environ['key'] 或 os.environ['PARAM_key'] |
+| Shell      | $key 或 $PARAM_key                     |
+| PowerShell | $env:key 或 $env:PARAM_key             |
+
+13.5 PowerShell脚本示例
+-------------------------
+# 获取系统信息
+Get-WmiObject Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
+
+# 获取服务状态
+Get-Service | Where-Object {$_.Status -eq "Running"} | Select-Object Name, DisplayName
+
+# 获取磁盘空间
+Get-WmiObject Win32_LogicalDisk | Select-Object DeviceID, @{N='FreeGB';E={[math]::Round($_.FreeSpace/1GB,2)}}
+
+# 获取网络适配器
+Get-NetAdapter | Select-Object Name, Status, LinkSpeed
+
+14. 自动更新机制
+--------------
+更新流程：
+1. 启动时检查 /api/agents/version/latest
+2. 运行中每小时检查一次 (可配置 check_interval)
+3. 版本不同时下载 /api/agents/download
+4. 写入临时文件 → os.Rename 原子替换
+5. syscall.Exec 原地重启进程，无需依赖外部进程管理器
+
+配置项：
+update:
+  enabled: true
+  check_interval: 3600  # 秒，每小时检查
+
+升级步骤（agent 已迁移至 cmdb-server/agent，源码随服务端镜像一起分发）：
+1. 修改 agent 源码，并更新 cmdb-server/agent/VERSION（如改为 1.0.5）
+2. 重新构建并部署 cmdb-server（k8s 滚动更新），无需再手动打包 agent 二进制
+3. agent 请求下载/自更新时，服务端发现 VERSION 与缓存二进制版本不一致，
+   且镜像内有 Go 工具链与 agent 源码（含 vendor 依赖，可离线编译），会自动在线编译对应平台产物
+4. 已运行的 Agent 会在启动或定时检查时自动更新到新版本
+
+手工预编译（可选，适用于镜像内无 Go 工具链的场景）：
+cd cmdb-server/agent
+GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-X main.version=$(cat VERSION)" -o cmdb-agent-linux-amd64 ./cmd/agent/
+printf '%s' "$(cat VERSION)" > cmdb-agent-linux-amd64.version
+（二进制与 .version 文件一并放入 agent 产物目录即可；也可通过“Agent管理-上传预编译包”接口上传）
+
+15. 自定义脚本采集
+-------------------
+
+15.1 功能说明
+------------
+Agent支持通过自定义脚本扩展数据采集能力，支持Python、Shell、PowerShell、Batch脚本。
+脚本执行结果会与内置采集器的数据一起上报给CMDB服务器。
+
+15.2 配置方式
+------------
+在 configs/agent.yaml 的 collector 部分添加 scripts 配置：
+
+collector:
+  interval: 30
+  enabled:
+    - cpu
+    - memory
+    - disk
+    - network
+    - system
+  scripts:
+    - name: system_info        # 脚本名称（用于数据键前缀）
+      path: collect_system.py  # 脚本路径（相对于script_dir）
+      type: python             # 脚本类型：python/py/shell/sh/bash/powershell/ps1/bat/cmd
+      timeout: 30              # 超时时间（秒），默认使用executor.timeout
+      env:                     # 可选：自定义参数，传递给脚本
+        ENV: prod
+        DEBUG: "false"
+
+15.3 配置参数说明
+----------------
+| 参数    | 类型   | 必填 | 说明                                    |
+|---------|--------|------|-----------------------------------------|
+| name    | string | 是   | 脚本名称，用于数据键前缀                |
+| path    | string | 是   | 脚本文件路径（相对或绝对路径）          |
+| type    | string | 是   | 脚本类型：python/py/shell/sh/bash/powershell/ps1/bat/cmd |
+| timeout | int    | 否   | 超时时间（秒），默认300秒               |
+| args    | []string| 否  | 脚本参数（预留，暂未使用）              |
+| env     | map    | 否   | 自定义参数，以环境变量形式传递给脚本    |
+
+15.4 脚本输出格式要求
+---------------------
+脚本必须输出有效的JSON格式，且为一个对象（key-value对）：
+
+#!/usr/bin/env python3
+import json
+import psutil  # 需要安装: pip install psutil
+
+data = {
+    "cpu_percent": psutil.cpu_percent(interval=1),
+    "memory_percent": psutil.virtual_memory().percent,
+    "disk_io_read": psutil.disk_io_counters().read_bytes,
+    "disk_io_write": psutil.disk_io_counters().write_bytes
+}
+print(json.dumps(data))
+
+Shell脚本示例：
+
+#!/bin/bash
+DISK_USAGE=$(df -h / | tail -1 | awk '{print $5}' | tr -d '%')
+INODE_USAGE=$(df -i / | tail -1 | awk '{print $5}' | tr -d '%')
+
+cat <<EOF
+{
+  "disk_usage_percent": $DISK_USAGE,
+  "inode_usage_percent": $INODE_USAGE,
+  "timestamp": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+}
+EOF
+
+15.5 数据上报格式
+----------------
+脚本输出的数据会自动添加前缀 script_，避免与内置采集器数据冲突。
+
+脚本输出：
+{
+  "cpu_percent": 45.2,
+  "memory_percent": 78.5
+}
+
+上报给CMDB的data字段会包含：
+{
+  "cpu_count": 8,
+  "memory_total": 17179869184,
+  "script_cpu_percent": 45.2,
+  "script_memory_percent": 78.5
+}
+
+15.6 示例脚本
+-------------
+scripts/collect_system.py - 采集系统信息和进程列表
+scripts/collect_disk.sh   - 采集磁盘使用情况
+
+15.7 注意事项
+-------------
+1. 脚本需要有执行权限：chmod +x scripts/*.py scripts/*.sh
+2. Python脚本依赖需要预先安装到Agent运行环境
+3. 脚本执行超时会返回错误，不影响其他采集器
+4. 脚本输出必须是合法JSON，否则会返回解析错误
+5. 建议脚本执行时间不超过采集间隔（interval），避免任务堆积
+
+15.8 故障排查
+-------------
+查看Agent日志（log_level: debug）可看到脚本执行详情：
+- "script execution failed" - 脚本执行错误
+- "failed to parse script output as JSON" - 输出格式错误
+- "script not found" - 脚本文件不存在
+
+16. 自定义磁盘采集脚本输出参数
+-------------------------------
+
+16.1 必须输出的字段
+-------------------
+自定义磁盘采集脚本必须输出以下4个字段：
+
+{
+  "disk_total": 500107862016,
+  "disk_used": 350075503360,
+  "disk_free": 150032358656,
+  "disk_usage_percent": 70.0
+}
+
+16.2 字段说明
+-------------
+| 字段               | 类型   | 单位       | 说明              |
+|--------------------|--------|------------|-------------------|
+| disk_total         | uint64 | 字节(bytes)| 磁盘总容量        |
+| disk_used          | uint64 | 字节(bytes)| 已使用空间        |
+| disk_free          | uint64 | 字节(bytes)| 可用空间          |
+| disk_usage_percent | float64| 百分比(0-100)| 使用率          |
+
+16.3 Python脚本示例
+-------------------
+#!/usr/bin/env python3
+import json
+import os
+
+stat = os.statvfs('/')
+total = stat.f_blocks * stat.f_frsize
+free = stat.f_bavail * stat.f_frsize
+used = total - free
+percent = (used / total) * 100 if total > 0 else 0
+
+print(json.dumps({
+    "disk_total": total,
+    "disk_used": used,
+    "disk_free": free,
+    "disk_usage_percent": round(percent, 2)
+}))
+
+16.4 Shell脚本示例
+------------------
+#!/bin/bash
+TOTAL=$(df -k / | tail -1 | awk '{print $2 * 1024}')
+USED=$(df -k / | tail -1 | awk '{print $3 * 1024}')
+FREE=$(df -k / | tail -1 | awk '{print $4 * 1024}')
+PERCENT=$(df -k / | tail -1 | awk '{print $5}' | tr -d '%')
+
+cat <<EOF
+{
+  "disk_total": $TOTAL,
+  "disk_used": $USED,
+  "disk_free": $FREE,
+  "disk_usage_percent": $PERCENT
+}
+EOF
+
+16.5 注意事项
+-------------
+1. 值必须是数字类型，不能是字符串
+2. 前端图表只读取 disk_usage_percent 绘制曲线
+3. 详情页展示 disk_used、disk_total、disk_free 用于容量显示
+4. 使用前缀 script_ 避免与内置采集器数据冲突（见17.5）
+
+17. Windows 类型脚本自定义参数上报范例
+--------------------------------------
+
+17.1 支持范围
+-------------
+自定义采集脚本的类型与解释器对应关系：
+
+| 类型                  | 解释器                           | 适用平台     |
+|-----------------------|----------------------------------|--------------|
+| python, py            | python (executor.python_path)    | Linux/macOS/Windows |
+| shell, sh, bash       | bash                             | Linux/macOS  |
+| powershell, ps1       | powershell -ExecutionPolicy Bypass -File | Windows |
+| bat, cmd              | cmd /c                           | Windows      |
+
+17.2 配置示例（agent.yaml）
+---------------------------
+Windows 主机上配置自定义参数上报脚本：
+
+collector:
+  interval: 30
+  scripts:
+    - name: win_io                # 脚本名称
+      path: collect_win_io.ps1    # 脚本路径（相对于script_dir）
+      type: powershell            # Windows: powershell/ps1/bat/cmd
+      timeout: 30
+      env:                        # 自定义参数，脚本内通过 $env: 读取
+        REGION: cn-east
+        DEBUG: "true"
+    - name: win_disk
+      path: collect_win_disk.bat
+      type: bat
+      timeout: 30
+      env:
+        DISK: C
+
+17.3 PowerShell 脚本示例（collect_win_io.ps1）
+--------------------------------------------
+$region = $env:REGION          # 读取自定义参数
+$debug  = $env:DEBUG
+
+# 采集 CPU / 内存自定义指标
+$cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+$mem = Get-CimInstance Win32_OperatingSystem
+$memTotal  = $mem.TotalVisibleMemorySize * 1KB
+$memFree   = $mem.FreePhysicalMemory * 1KB
+$memUsed   = $memTotal - $memFree
+$memPercent = [math]::Round(($memUsed / $memTotal) * 100, 2)
+
+$data = @{
+    region         = $region
+    cpu_percent    = [math]::Round($cpu, 2)
+    memory_used    = $memUsed
+    memory_percent = $memPercent
+    timestamp      = (Get-Date -Format "yyyy-MM-ddTHH:mm:ssZ")
+}
+$data | ConvertTo-Json -Compress
+
+17.4 Batch 脚本示例（collect_win_disk.bat）
+------------------------------------------
+@echo off
+setlocal
+set DISK=%DISK%   REM 读取自定义参数
+
+for /f "tokens=2 delims==" %%a in ('wmic logicaldisk where "DeviceID='%DISK%:'" get FreeSpace /value') do set FREE=%%a
+for /f "tokens=2 delims==" %%a in ('wmic logicaldisk where "DeviceID='%DISK%:'" get Size /value') do set SIZE=%%a
+
+echo {"disk":"%DISK%:","disk_total":%SIZE%,"disk_free":%FREE%}
+
+17.5 数据上报格式
+-----------------
+脚本输出的 JSON 字段会自动添加前缀 script_ 后与内置采集数据合并上报
+（即 script_<输出键>，name 仅用于配置标识，不进入数据键）。
+
+例如 name: win_io 的 PowerShell 脚本输出：
+{"region":"cn-east","cpu_percent":35.4,"memory_used":6871947673,"memory_percent":62.3,"timestamp":"2026-07-31T08:00:00Z"}
+
+上报给CMDB的 data 字段包含：
+{
+  "cpu_count": 8,
+  "memory_total": 17179869184,
+  "script_region": "cn-east",
+  "script_cpu_percent": 35.4,
+  "script_memory_used": 6871947673,
+  "script_memory_percent": 62.3,
+  "script_timestamp": "2026-07-31T08:00:00Z",
+  "script_disk": "C:",
+  "script_disk_total": 500107862016,
+  "script_disk_free": 350075503360
+}
+
+17.6 Windows 自定义参数说明
+---------------------------
+- env 中的自定义参数以环境变量形式传递给脚本：
+  - PowerShell 用 $env:参数名 读取（如 $env:REGION）
+  - Batch 用 %参数名% 读取（如 %DISK%）
+- 脚本输出必须是合法 JSON（对象形式），否则该采集项报解析错误
+- 与 Python/Shell 采集器完全一致，可混用在同一配置中
+
+按现在的架构，加一个采集只需三步，不涉及 CMDB 或前端代码变更：
+步骤
+1. 写采集脚本 — 输出 JSON 到 stdout
+例如 agent/scripts/collect_mac_custom.py：
+#!/usr/bin/env python3
+import json, subprocess
+
+# 采集一些 mac 特有指标
+result = subprocess.run(["system_profiler", "SPHardwareDataType"], capture_output=True, text=True)
+# ... 解析输出 ...
+print(json.dumps({
+    "battery_health": 85,
+    "thermal_pressure": 0,
+    "gpu_usage_percent": 23.5
+}))
+2. 在 agent.yaml 注册脚本
+collector:
+  scripts:
+    - name: mac_custom
+      path: collect_mac_custom.py
+      type: python
+3. 在 agent/configs/fields.json 添加字段定义
+{"key": "battery_health", "name": "电池健康度", "unit": "%", "type": "info"},
+{"key": "thermal_pressure", "name": "热压力", "type": "info"},
+{"key": "gpu_usage_percent", "name": "GPU使用率", "unit": "%", "type": "chart", "group": "cpu_memory"}
+部署： 把更新的 fields.json、agent.yaml 和脚本部署到客户端机器上，重启 agent 即可。
+CMDB 和前端自动适配 — 前端按 type: chart 画图、按 group 分组，type: info 展示为信息卡片。全部由 agent 上报的字段定义驱动。
+
+
+Windows 部署 agent 需要以下配置：
+1. 编译 Windows 可执行文件
+cd cmdb-server/agent
+GOOS=windows GOARCH=amd64 go build -o cmdb-agent.exe ./cmd/agent/
+2. 关键配置 configs/agent.yaml（安装到 %ProgramData%\cmdb-agent\agent.yaml）
+cmdb:
+  server_url: http://192.168.1.100:5003   # 指向 CMDB 服务
+  token: ""                                # CMDB 开启认证时填写
+
+executor:
+  python_path: "C:\\Python312\\python.exe" # 必须用完整路径，Windows 没有 python3
+  timeout: 300
+  max_concurrent: 10
+
+security:
+  allowed_types: [python, py, powershell, ps1, bat, cmd]  # 去掉 shell/sh/bash（Windows 无 bash）
+  enable_filter: true
+3. 采集器（collector:）
+- 内置的 cpu/memory/disk/network/system 有 Windows 分支（collector.go 按 runtime.GOOS 区分），可保留
+- scripts 里的自定义 Python 采集脚本（如 collect_mac_mac.py）是 Linux/macOS 专用，Windows 上建议改为 powershell 脚本或删掉
+4. 安装
+deploy\windows\install.bat
+会注册为 Windows 服务并自动启动，配置在 %ProgramData%\cmdb-agent\agent.yaml。
+注意点：给 Windows agent 派任务时只能选 python/py/powershell/ps1/bat/cmd，不能选 shell/bash。
