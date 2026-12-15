@@ -792,6 +792,18 @@ function FirewallPolicyRoutePage({cmdbBase, current, user}) {
                             完善「飞书配置」与「运维工单」两项配置。
                         </div>
                     )}
+                    <details style={{marginTop: 6, color: 'var(--text-3)'}}>
+                        <summary style={{cursor: 'pointer', userSelect: 'none', color: 'var(--text-2)'}}>
+                            <i className="bi bi-question-circle"/> 防火墙模型字段说明（策略路由查询依赖）
+                        </summary>
+                        <div style={{marginTop: 6, lineHeight: 1.8, paddingLeft: 2}}>
+                            <div>在「模型数据 - 防火墙」模型中为每台设备维护以下字段，系统会自动读取用于查询策略路由：</div>
+                            <div>• <b>管理地址</b>（二选一）：字段名可用 <code>API地址</code> / <code>api_base_url</code> / <code>访问地址</code>（填写完整地址，如 <code>https://10.x.x.x:8443</code>）；或填写 <code>管理IP</code>（可选配合 <code>管理端口</code>、<code>协议</code>）。</div>
+                            <div>• <b>认证Token</b>（必填才能查询）：字段名可用 <code>认证Token</code> / <code>token</code> / <code>api_token</code>。</div>
+                            <div>• <b>可选</b>：<code>代理</code>（api_proxy/proxy）、<code>VDOM</code>、<code>厂商</code>（需包含 FortiGate 才可操作）、<code>设备名称</code>、<code>所属网络</code>。</div>
+                            <div style={{marginTop: 4}}>未在实例中填写 Token 时，可在「配置管理 - 运维工单」中配置全局兜底 Token（仅作为缺省，不会下发到前端）。</div>
+                        </div>
+                    </details>
                     {testResult && (
                         <div style={{marginTop: 6, color: 'var(--text-3)'}}>
                             测试结果：{testResult.map((t, i) => (
