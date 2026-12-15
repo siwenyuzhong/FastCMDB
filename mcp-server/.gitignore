@@ -1,0 +1,6 @@
+fastcmdb-mcp
+.verify-mock/
+*.log
+fastcmdb-mcp.log
+README.md
+.fastcmdb-mcp.pid

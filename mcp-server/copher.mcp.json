@@ -1,0 +1,13 @@
+{
+  // 模板：fastcmdb-mcp 作为独立常驻 HTTP 服务，copher 只以 remote client 连接。
+  // 先 ./run-server.sh start 启动服务（凭据在独立服务自己的环境里），
+  // 再把下面这段合并进 ~/.config/copher/copher.json 的顶层。
+  "mcp": {
+    "servers": {
+      "fastcmdb": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8081/mcp"
+      }
+    }
+  }
+}
