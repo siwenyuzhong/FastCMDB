@@ -4973,12 +4973,6 @@ export default function IdcManagement() {
                     <div className="idc-header">
                         <div className="idc-header-left">
                             <h1> 机房管理</h1>
-                            <div className="idc-stats">
-                                <span className="idc-stat"><i className="bi bi-building"/> {stats.datacenters} 数据中心</span>
-                                <span className="idc-stat"><i className="bi bi-layers"/> {stats.racks} 机柜</span>
-                                <span className="idc-stat"><i
-                                    className="bi bi-cpu"/> {stats.machines} 物理资产</span>
-                            </div>
                         </div>
                         <div className="idc-header-right">
                             <button

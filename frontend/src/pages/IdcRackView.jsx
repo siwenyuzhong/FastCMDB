@@ -20,6 +20,9 @@ const MACHINE_LABELS = {
 
 const STATUS_TEXT = {g: '在线', a: '告警', r: '离线', off: '未知'};
 
+// 名称旁在用圆点的悬浮文案：在线/告警视为在用，离线/未知视为未在用
+const IN_USE_TEXT = {g: '在用 · 在线', a: '在用 · 告警', r: '未在用 · 离线', off: '未在用 · 未知'};
+
 const D3_STATUS_ONLINE_RE = /在线|运行|正常|启用|开机|online|running|active/i;
 const D3_STATUS_OFFLINE_RE = /离线|故障|停机|停用|关机|下线|异常|offline|down|error/i;
 
@@ -914,7 +917,10 @@ function RackUnit({slot, uH, detail, interactive, selected, onMachineClick, inde
             {/* 真实端口窄带：仅详情页、仅有关联端口的非交换机设备显示（交换机已在端口墙内着色，避免叠加重叠） */}
             {detail && kind !== 'switch' && ports && ports.length > 0 && <PortStrip ports={ports} max={8}/>}
             {detail && (
-                <span className="rv-unit-name" title={machine.name}>
+                // 名称旁独立「在用」圆点：按设备状态字段判定（在线/告警=在用→绿色闪烁，
+                // 离线/未知→红色常亮）；圆形+光晕呼吸，与面板上的方形端口闪烁灯在形态上区分
+                <span className="rv-unit-name" title={`${machine.name} · ${IN_USE_TEXT[status]}`}>
+                    <span className={`rv-usage-dot ${status === 'g' || status === 'a' ? 'rv-usage-dot--on' : 'rv-usage-dot--off'}`}/>
                     <span className="rv-unit-name-text">{machine.name}</span>
                 </span>
             )}

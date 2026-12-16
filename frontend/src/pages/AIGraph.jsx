@@ -17,6 +17,19 @@ const RELATION_TYPE_LABELS = {
     manyToMany: '多对多',
 };
 
+// 系统列的中文展示名（模型字段定义里没有 label，表头兜底用；
+// 带「系统」后缀避免与模型自定义的 createTime/updateTime 业务字段撞名）
+const SYS_FIELD_LABELS = {
+    id: '实例ID',
+    user_id: '所属用户',
+    model_id: '模型标识',
+    model_definition_id: '所属模型',
+    created_at: '创建时间(系统)',
+    updated_at: '更新时间(系统)',
+    status: '状态',
+    creator: '创建人',
+};
+
 const FIELD_TYPE_LABELS = {
     string: '字符串',
     number: '数字',
@@ -376,8 +389,127 @@ function ViewDialog({graph, models, onClose}) {
     const [searchInput, setSearchInput] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilters, setStatusFilters] = useState({});
+    const [userNames, setUserNames] = useState({});
 
     const nodes = graph.nodes || [];
+
+    // 组件内部兜底：models 由父组件按需加载，可能为空，这里自行拉取一次，用于表头展示真实名称
+    const [localModels, setLocalModels] = useState([]);
+    useEffect(() => {
+        if (models && models.length > 0) return;
+        let cancelled = false;
+        api.listModels({per_page: 10000}).then(data => {
+            if (!cancelled) setLocalModels(data.items || data || []);
+        }).catch(() => {});
+        return () => { cancelled = true; };
+    }, []);
+
+    const allModels = (models && models.length > 0) ? models : localModels;
+
+    // 列键格式为 "模型标识.字段名"（模型重复出现时为 "模型标识_2.字段名"），
+    // 展示时映射为 "模型名.字段显示名"
+    const colDisplayNames = useMemo(() => {
+        const modelIndex = new Map();
+        allModels.forEach(m => {
+            const entry = {name: m.name || m.model_id, fields: Array.isArray(m.fields) ? m.fields : []};
+            if (m.id) modelIndex.set(String(m.id), entry);
+            if (m.model_id) modelIndex.set(String(m.model_id), entry);
+        });
+        const graphEntry = (modelId) => {
+            const hit = nodes.find(n => String(n.model_id) === String(modelId));
+            return hit ? {name: hit.model_name || hit.model_id, fields: []} : null;
+        };
+        const resolveModel = (key) => {
+            const base = key.replace(/_\d+$/, '');
+            return modelIndex.get(key) || modelIndex.get(base) || graphEntry(base);
+        };
+        const map = {};
+        if (!result?.merged) return map;
+        result.merged.forEach(item => {
+            if (!item.flat) return;
+            Object.keys(item.flat).forEach(k => {
+                if (map[k]) return;
+                const dot = k.indexOf('.');
+                if (dot <= 0) return;
+                const modelKey = k.slice(0, dot);
+                const field = k.slice(dot + 1);
+                const m = resolveModel(modelKey);
+                if (!m) return;
+                const f = (m.fields || []).find(x => String(x.name) === field);
+                const fieldLabel = (f && (f.label || f.name)) || SYS_FIELD_LABELS[field] || field;
+                map[k] = `${m.name}.${fieldLabel}`;
+            });
+        });
+        return map;
+    }, [result, allModels, graph.nodes]);
+
+    const colLabel = (key) => colDisplayNames[key] || key;
+
+    // 模型标识（主键 id 或 model_id 编码）→ 模型名
+    const modelNameIndex = useMemo(() => {
+        const map = {};
+        allModels.forEach(m => {
+            const name = m.name || m.model_id;
+            if (m.id) map[String(m.id)] = name;
+            if (m.model_id) map[String(m.model_id)] = name;
+        });
+        nodes.forEach(n => {
+            if (n.model_id) map[String(n.model_id)] = n.model_name || n.model_id;
+        });
+        return map;
+    }, [allModels, graph.nodes]);
+
+    // 结果集内实例 UUID → 实例显示名（name 优先，其次 num）
+    const instanceNames = useMemo(() => {
+        const map = {};
+        (result?.merged || []).forEach(item => {
+            if (!item.flat) return;
+            Object.keys(item.flat).forEach(k => {
+                if (!k.endsWith('.id')) return;
+                const idv = item.flat[k];
+                if (typeof idv !== 'string' || !idv) return;
+                const prefix = k.slice(0, -3);
+                const name = item.flat[prefix + '.name'] ?? item.flat[prefix + '.num'];
+                if (typeof name === 'string' && name) map[idv] = name;
+            });
+        });
+        return map;
+    }, [result]);
+
+    const fmtDateTime = (s) => {
+        const d = new Date(s);
+        if (isNaN(d.getTime())) return null;
+        const p = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
+
+    // 单元格显示值：系统列与引用值转换为可读内容（用户名/模型名/实例名/本地时间），其余走通用格式化
+    const displayColValue = (key, val) => {
+        if (typeof val === 'string' && val) {
+            const dot = key.indexOf('.');
+            const field = dot > 0 ? key.slice(dot + 1) : key;
+            const prefix = dot > 0 ? key.slice(0, dot) : '';
+            switch (field) {
+                case 'user_id': return userNames[val] || val;
+                case 'model_id':
+                case 'model_definition_id': return modelNameIndex[val] || val;
+                case 'created_at':
+                case 'updated_at': return fmtDateTime(val) || val;
+                case 'id': {
+                    const dn = prefix ? (instanceNames[val] || null) : null;
+                    return dn || val;
+                }
+                case 'status': return val; // 状态列由专门的渲染分支显示 有效/无效
+                default:
+                    return instanceNames[val] || val;
+            }
+        }
+        // 关联字段等 JSON 数组：逐项尝试转换为可读名称
+        if (Array.isArray(val) && val.length > 0 && val.every(v => typeof v === 'string' && v)) {
+            return val.map(v => instanceNames[v] || userNames[v] || v).join('、');
+        }
+        return formatCellValue(val);
+    };
 
     const fetchData = useCallback(async () => {
         setLoading(true);
@@ -411,6 +543,7 @@ function ViewDialog({graph, models, onClose}) {
             if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
             if (data.error) throw new Error(data.error);
             setResult(data.result);
+            setUserNames(data.user_names || {});
         } catch (err) {
             alert(err.message);
         } finally {
@@ -475,8 +608,8 @@ function ViewDialog({graph, models, onClose}) {
         const data = filteredData;
         if (!data || data.length === 0) return;
         const wsData = [
-            ['#', ...colKeys],
-            ...data.map((item, i) => [i + 1, ...colKeys.map(k => item.flat ? item.flat[k] : undefined)]),
+            ['#', ...colKeys.map(colLabel)],
+            ...data.map((item, i) => [i + 1, ...colKeys.map(k => displayColValue(k, item.flat ? item.flat[k] : undefined))]),
         ];
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet(wsData);
@@ -492,7 +625,7 @@ function ViewDialog({graph, models, onClose}) {
             display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>
             <div style={{
-                width: 860, maxWidth: '94vw', height: '90vh',
+                width: 1280, maxWidth: '96vw', height: '90vh',
                 background: 'var(--surface)', borderRadius: 12,
                 display: 'flex', flexDirection: 'column',
                 border: '1px solid var(--border-2)',
@@ -525,18 +658,22 @@ function ViewDialog({graph, models, onClose}) {
                             overflowX: 'auto',
                             paddingBottom: 4,
                         }}>
-                        <div style={{display: 'flex', alignItems: 'stretch', gap: 0, fontSize: 13, width: 'fit-content'}}>
+                        <div style={{display: 'flex', alignItems: 'stretch', gap: 0, fontSize: 13, width: 'fit-content', minWidth: '100%', justifyContent: 'safe center', boxSizing: 'border-box'}}>
                             {nodes.filter(n => n.model_id).map((n, i) => {
                                 const prevNode = i > 0 ? nodes[i - 1] : null;
                                 return (
                                 <div key={i} style={{display: 'flex', alignItems: 'center'}}>
                                     {i > 0 && prevNode?.relation_field && (
                                         <div style={{
-                                            display: 'flex', flexDirection: 'column', alignItems: 'center',
-                                            padding: '0 6px', color: 'var(--accent)', fontSize: 11, gap: 2,
+                                            display: 'flex', flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center',
+                                            alignSelf: 'stretch',
+                                            padding: '0 10px', color: '#3b82f6', fontSize: 11, gap: 3, minWidth: 76,
                                         }}>
-                                            <i className="bi bi-arrow-right" style={{fontSize: 16}}/>
-                                            <span style={{whiteSpace: 'nowrap', color: 'var(--text-3)'}}>
+                                            <div style={{display: 'flex', alignItems: 'center'}}>
+                                                <span style={{height: 2, flex: 1, background: 'currentColor', opacity: 0.65, borderRadius: 1}}/>
+                                                <span style={{width: 0, height: 0, borderTop: '5px solid transparent', borderBottom: '5px solid transparent', borderLeft: '8px solid currentColor', marginLeft: -1, flexShrink: 0}}/>
+                                            </div>
+                                            <span style={{whiteSpace: 'nowrap', color: 'var(--text-3)', textAlign: 'center'}}>
                                                 {prevNode.relation_field}
                                                 {prevNode.relation_target_field && (
                                                     <> → {prevNode.relation_target_field}</>
@@ -553,7 +690,7 @@ function ViewDialog({graph, models, onClose}) {
                                     }}>
                                         <div style={{display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6}}>
                                             <span style={{
-                                                background: 'var(--accent)', color: '#fff',
+                                                background: '#3b82f6', color: '#fff',
                                                 width: 18, height: 18, borderRadius: '50%',
                                                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                                                 fontSize: 9, fontWeight: 600, flexShrink: 0,
@@ -566,9 +703,9 @@ function ViewDialog({graph, models, onClose}) {
                                                     fontSize: 10,
                                                     padding: '1px 5px',
                                                     borderRadius: 3,
-                                                    background: 'rgba(99,102,241,0.15)',
-                                                    border: '1px solid rgba(99,102,241,0.4)',
-                                                    color: 'var(--accent)',
+                                                    background: 'rgba(59,130,246,0.15)',
+                                                    border: '1px solid rgba(59,130,246,0.4)',
+                                                    color: '#3b82f6',
                                                     fontWeight: 600,
                                                     title: `关联源字段 → ${n.relation_target_field || '?'}`,
                                                 }}>
@@ -691,8 +828,8 @@ function ViewDialog({graph, models, onClose}) {
                                                         fontWeight: 600,
                                                         whiteSpace: 'nowrap',
                                                     }}>
-                                                        <span style={{display: 'inline-flex', alignItems: 'center', gap: 4}}>
-                                                            {key}
+                                                        <span style={{display: 'inline-flex', alignItems: 'center', gap: 4}} title={key}>
+                                                            {colLabel(key)}
                                                             {isStatus && (
                                                                 <select
                                                                     value={statusFilters[key] || ''}
@@ -742,8 +879,10 @@ function ViewDialog({graph, models, onClose}) {
                                                     {colKeys.map(key => {
                                                         const val = item.flat ? item.flat[key] : undefined;
                                                         const isStatus = key.endsWith('.status');
+                                                        const display = isStatus ? null : displayColValue(key, val);
+                                                        const rawTip = !isStatus && typeof val === 'string' && val && display !== val ? val : undefined;
                                                         return (
-                                                         <td key={key} style={{
+                                                         <td key={key} title={rawTip} style={{
                                                              padding: '6px 10px',
                                                              borderBottom: '1px solid var(--border-2)',
                                                              maxWidth: 200,
@@ -758,7 +897,7 @@ function ViewDialog({graph, models, onClose}) {
                                                                  }}>
                                                                      {val === 'true' || val === true ? '有效' : '无效'}
                                                                  </span>
-                                                             ) : formatCellValue(val)}
+                                                             ) : display}
                                                          </td>
                                                         );
                                                      })}
@@ -852,7 +991,7 @@ function ViewDialog({graph, models, onClose}) {
                                             padding: '8px 12px', fontWeight: 600,
                                             color: 'var(--text-2)', whiteSpace: 'nowrap',
                                             width: '40%', verticalAlign: 'top',
-                                        }}>{k}</td>
+                                        }} title={k}>{colLabel(k)}</td>
                                         <td style={{
                                             padding: '8px 12px', color: 'var(--text)', wordBreak: 'break-all',
                                         }}>
@@ -863,7 +1002,7 @@ function ViewDialog({graph, models, onClose}) {
                                                 }}>
                                                     {v === 'true' || v === true ? '有效' : '无效'}
                                                 </span>
-                                            ) : formatCellValue(v)}
+                                            ) : displayColValue(k, v)}
                                         </td>
                                     </tr>
                                 );
@@ -1284,9 +1423,6 @@ export default function AIGraph() {
                             }}>
                                 <div>
                                     <strong style={{fontSize: 18}}><i className="bi bi-diagram-3" style={{marginRight: 6}}/>模型视图</strong>
-                                    <span style={{marginLeft: 8, fontSize: 13, color: 'var(--text-3)'}}>
-                                        通过模型关系字段串联多个模型，构建跨表查询链路，通过接口查询数据。
-                                    </span>
                                 </div>
                                 <div style={{display: 'flex', gap: 8, alignItems: 'center'}}>
                                     <input type="text" placeholder="搜索视图..." value={graphSearch} onChange={e => { setGraphSearch(e.target.value); setListPage(1); }}

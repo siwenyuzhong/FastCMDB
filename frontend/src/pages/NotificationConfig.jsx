@@ -787,12 +787,9 @@ export default function NotificationConfig() {
                         <div>
                             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24}}>
                                 <div>
-                                    <h2 style={{margin: '0 0 8px', fontSize: 18}}>
+                                    <h2 style={{margin: 0, fontSize: 18}}>
                                         <i className="bi bi-bell"/> 通知配置
                                     </h2>
-                                    <p style={{margin: 0, color: 'var(--text-3)', fontSize: 14}}>
-                                        配置告警通知渠道，当系统触发告警时将通过已启用的渠道发送通知
-                                    </p>
                                 </div>
                             </div>
 

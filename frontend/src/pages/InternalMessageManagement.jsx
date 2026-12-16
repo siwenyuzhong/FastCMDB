@@ -225,7 +225,6 @@ export default function InternalMessageManagement() {
                     <div className="idc-header">
                         <div className="idc-header-left">
                             <h1><i className="bi bi-envelope-paper"/> 站内信管理</h1>
-                            <p style={{margin: '0px', color: 'var(--text-3)', fontSize: '14px'}}>管理站内通知消息，激活的消息将在顶部导航栏展示</p>
                         </div>
                         <div className="idc-header-right">
                             <button className="idc-btn idc-btn-primary" onClick={() => setShowCreate(true)}

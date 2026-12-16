@@ -1176,9 +1176,6 @@ export default function OpsWorkOrder() {
                             <h1 style={{margin: 0, whiteSpace: 'nowrap'}}>
                                 <i className="bi bi-clipboard2-check"/> 运维工单
                             </h1>
-                            <div className="idc-stats" style={{fontSize: 10}}>
-                                <span className="idc-stat">选择工单分类发起申请</span>
-                            </div>
                         </div>
                     </div>
 

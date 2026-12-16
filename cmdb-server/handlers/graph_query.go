@@ -94,6 +94,10 @@ func resolveModelID(ctx context.Context, id string) (string, error) {
 	var modelID string
 	err := DB.QueryRowContext(ctx, `SELECT model_id FROM model_settings WHERE id=$1`, id).Scan(&modelID)
 	if err == sql.ErrNoRows {
+		// 兼容图谱节点直接存 model_id（人类可读编码）的情况
+		if err2 := DB.QueryRowContext(ctx, `SELECT model_id FROM model_settings WHERE model_id=$1`, id).Scan(&modelID); err2 == nil {
+			return modelID, nil
+		}
 		return id, nil
 	}
 	if err != nil {

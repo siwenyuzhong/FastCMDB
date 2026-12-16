@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 type LayerResult struct {
@@ -290,6 +293,38 @@ func ProgressiveChainQuery(nodes []NodeDef, searchValue string, searchField stri
 		var sql string
 		table := instanceTable(node.ModelID)
 
+		exists, err := perInstanceExists(ctx, table)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 层检查实例表失败(model=%s): %w", i+1, node.ModelID, err)
+		}
+		if !exists {
+			log.Printf("[graph] 模型 %s 的实例表 %s 不存在，该层及后续层按空结果返回（可能模型已被删除或图谱节点配置异常）", node.ModelID, table)
+			// 模型实例表不存在（模型已删除/未初始化/节点配置异常），后续层也无法关联，按空结果返回
+			layers = append(layers, LayerResult{
+				NodeIndex:     i,
+				ModelID:       node.ModelID,
+				ModelName:     node.ModelName,
+				RelationField: node.RelationField,
+				TargetField:   node.TargetField,
+				Results:       []map[string]any{},
+			})
+			prevValues = nil
+			prevResults = nil
+			// 继续填充后续层为空，保持返回结构完整
+			for j := i + 1; j < len(nodes); j++ {
+				n := nodes[j]
+				layers = append(layers, LayerResult{
+					NodeIndex:     j,
+					ModelID:       n.ModelID,
+					ModelName:     n.ModelName,
+					RelationField: n.RelationField,
+					TargetField:   n.TargetField,
+					Results:       []map[string]any{},
+				})
+			}
+			break
+		}
+
 		if i == 0 {
 			filterField := searchField
 			if filterField == "" {
@@ -410,6 +445,46 @@ func ProgressiveChainQuery(nodes []NodeDef, searchValue string, searchField stri
 		Merged: merged,
 		Total:  len(merged),
 	}, nil
+}
+
+// enrichUserNames 从链路查询结果中收集 user_id，映射为可读的用户名，供前端展示。
+func enrichUserNames(ctx context.Context, result *ProgressiveQueryResult) map[string]string {
+	if result == nil || DB == nil {
+		return nil
+	}
+	ids := map[string]bool{}
+	for _, layer := range result.Layers {
+		for _, row := range layer.Results {
+			if v, ok := row["user_id"].(string); ok && v != "" {
+				ids[v] = true
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	list := make([]string, 0, len(ids))
+	for id := range ids {
+		list = append(list, id)
+	}
+	rows, err := DB.QueryContext(ctx, `SELECT id, username FROM users WHERE id = ANY($1)`, pq.Array(list))
+	if err != nil {
+		log.Printf("[graph] 查询用户名映射失败: %v", err)
+		return nil
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var id, username string
+		if err := rows.Scan(&id, &username); err != nil {
+			continue
+		}
+		names[id] = username
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return names
 }
 
 // buildMergedResults 沿链路做路径拼接：层间配对使用各自的关联条件（多条件或旧等值）

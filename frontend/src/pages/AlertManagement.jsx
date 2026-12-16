@@ -322,12 +322,9 @@ export default function AlertManagement() {
                 <div style={{background: 'var(--surface)', border: '1px solid var(--border-2)', borderRadius: 12, padding: 28, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column'}}>
                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexShrink: 0}}>
                         <div>
-                            <h2 style={{margin: '0 0 8px', fontSize: 18}}>
+                            <h2 style={{margin: 0, fontSize: 18}}>
                                 <i className="bi bi-shield-exclamation"/> 端口监控
                             </h2>
-                            <p style={{margin: 0, color: 'var(--text-3)', fontSize: 14}}>
-                                端口监控与告警通知，实时检测服务状态
-                            </p>
                         </div>
                     </div>
 

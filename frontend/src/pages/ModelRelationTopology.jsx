@@ -247,7 +247,7 @@ function TopologyEdge({from, to, relation, theme, onDelete, dimmed, highlight}) 
             <path
                 d={`M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`}
                 stroke={highlight ? '#f59e0b' : 'rgba(59,130,246,0.5)'}
-                strokeWidth={highlight ? 3 : (isHover ? 4 : 2)}
+                strokeWidth={highlight ? 1.8 : (isHover ? 2.5 : 1.2)}
                 fill="none"
                 markerEnd="url(#arrowhead)"
                 style={{transition: 'stroke-width 0.2s'}}
@@ -1300,8 +1300,8 @@ export default function ModelRelationTopology() {
                                     height="100%"
                                 >
                                     <defs>
-                                        <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-                                            <polygon points="0 0, 10 3.5, 0 7" fill="rgba(59,130,246,0.5)"/>
+                                        <marker id="arrowhead" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
+                                            <polygon points="0 0, 7 2.5, 0 5" fill="context-stroke"/>
                                         </marker>
                                     </defs>
                                     {(() => {

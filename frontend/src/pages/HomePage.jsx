@@ -350,9 +350,6 @@ export default function HomePage() {
                         {/* 顶部居中 Hero 区域 */}
                         <div className={`home-search-hero ${hasResults ? 'has-results' : ''}`}>
                             <h1 className="home-search-title">全局资源搜索</h1>
-                            <p className="home-search-subtitle">
-                                统一检索资产数据，快速定位资源名称、IP、序列号与模型字段，并按关联关系带出一跳之内的相关资源
-                            </p>
                         </div>
 
                 {/* 核心单一搜索框 */}

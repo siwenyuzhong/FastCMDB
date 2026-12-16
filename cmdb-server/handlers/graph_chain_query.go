@@ -31,9 +31,10 @@ type ChainNode struct {
 }
 
 type ChainQueryResponse struct {
-	Chain  []ChainNode             `json:"chain"`
-	Result *ProgressiveQueryResult `json:"result"`
-	Error  string                  `json:"error,omitempty"`
+	Chain     []ChainNode             `json:"chain"`
+	Result    *ProgressiveQueryResult `json:"result"`
+	UserNames map[string]string       `json:"user_names,omitempty"`
+	Error     string                  `json:"error,omitempty"`
 }
 
 func HandleChainQuery(w http.ResponseWriter, r *http.Request) {
@@ -98,19 +99,21 @@ func HandleChainQuery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	JsonOK(w, ChainQueryResponse{
-		Chain:  chain,
-		Result: result,
+		Chain:     chain,
+		Result:    result,
+		UserNames: enrichUserNames(ctx, result),
 	})
 }
 
 type ExpandGraphResponse struct {
-	Chain   []ChainNode             `json:"chain"`
-	Result  *ProgressiveQueryResult `json:"result"`
-	Total   int                     `json:"total"`
-	Page    int                     `json:"page"`
-	PerPage int                     `json:"per_page"`
-	Pages   int                     `json:"pages"`
-	Error   string                  `json:"error,omitempty"`
+	Chain     []ChainNode             `json:"chain"`
+	Result    *ProgressiveQueryResult `json:"result"`
+	Total     int                     `json:"total"`
+	Page      int                     `json:"page"`
+	PerPage   int                     `json:"per_page"`
+	Pages     int                     `json:"pages"`
+	UserNames map[string]string       `json:"user_names,omitempty"`
+	Error     string                  `json:"error,omitempty"`
 }
 
 func HandleExpandGraph(w http.ResponseWriter, r *http.Request) {
@@ -277,11 +280,12 @@ func HandleExpandGraph(w http.ResponseWriter, r *http.Request) {
 
 	pages := (total + perPage - 1) / perPage
 	JsonOK(w, ExpandGraphResponse{
-		Chain:   chain,
-		Result:  paginated,
-		Total:   total,
-		Page:    page,
-		PerPage: perPage,
-		Pages:   pages,
+		Chain:     chain,
+		Result:    paginated,
+		Total:     total,
+		Page:      page,
+		PerPage:   perPage,
+		Pages:     pages,
+		UserNames: enrichUserNames(ctx, result),
 	})
 }
