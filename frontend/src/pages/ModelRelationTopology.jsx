@@ -238,6 +238,9 @@ function TopologyEdge({from, to, relation, theme, onDelete, dimmed, highlight}) 
         document.addEventListener('mouseup', handleMouseUp);
     };
 
+    const edgeStroke = highlight ? '#f59e0b' : (theme === 'dark' ? 'rgba(96,165,250,0.75)' : 'rgba(59,130,246,0.6)');
+    const edgeMarker = highlight ? 'url(#arrowhead-highlight)' : (theme === 'dark' ? 'url(#arrowhead-dark)' : 'url(#arrowhead)');
+
     return (
         <g 
             onMouseEnter={() => setIsHover(true)}
@@ -246,10 +249,10 @@ function TopologyEdge({from, to, relation, theme, onDelete, dimmed, highlight}) 
         >
             <path
                 d={`M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`}
-                stroke={highlight ? '#f59e0b' : 'rgba(59,130,246,0.5)'}
+                stroke={edgeStroke}
                 strokeWidth={highlight ? 1.8 : (isHover ? 2.5 : 1.2)}
                 fill="none"
-                markerEnd="url(#arrowhead)"
+                markerEnd={edgeMarker}
                 style={{transition: 'stroke-width 0.2s'}}
             />
             <g 
@@ -1301,7 +1304,13 @@ export default function ModelRelationTopology() {
                                 >
                                     <defs>
                                         <marker id="arrowhead" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
-                                            <polygon points="0 0, 7 2.5, 0 5" fill="context-stroke"/>
+                                            <polygon points="0 0, 7 2.5, 0 5" fill="rgba(59,130,246,0.6)"/>
+                                        </marker>
+                                        <marker id="arrowhead-dark" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
+                                            <polygon points="0 0, 7 2.5, 0 5" fill="rgba(96,165,250,0.75)"/>
+                                        </marker>
+                                        <marker id="arrowhead-highlight" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
+                                            <polygon points="0 0, 7 2.5, 0 5" fill="#f59e0b"/>
                                         </marker>
                                     </defs>
                                     {(() => {
