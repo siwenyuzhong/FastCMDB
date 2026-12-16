@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"math/rand"
+	"math/rand/v2"
 	"net/http"
 	"sort"
 	"strconv"
@@ -19,16 +19,15 @@ import (
 	"github.com/lib/pq"
 )
 
-func init() {
-	rand.Seed(time.Now().UnixNano())
-}
-
 func randomAlphaString(n int) string {
 	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	if n <= 0 {
+		return ""
+	}
 	b := make([]byte, n)
-	b[0] = letters[rand.Intn(52)]
+	b[0] = letters[rand.IntN(len(letters))]
 	for i := 1; i < n; i++ {
-		b[i] = letters[rand.Intn(52)]
+		b[i] = letters[rand.IntN(len(letters))]
 	}
 	return string(b)
 }
@@ -82,11 +81,12 @@ func migrateFieldDataOnRename(ctx context.Context, tx *sql.Tx, userID string, ol
 	}
 
 	for oldName, newName := range renames {
+		// 字段名走参数化 text[] 路径，不拼进 SQL 字面量，避免含引号/逗号/花括号的字段名破坏语句。
 		sqlStr := fmt.Sprintf(
-			`UPDATE %s SET data = jsonb_set(data, '{%s}', data->'%s') #- '{%s}' WHERE data ? '%s'`,
-			tableName, newName, oldName, oldName, oldName,
+			`UPDATE %s SET data = jsonb_set(data, ARRAY[$1::text], data->$2::text) #- ARRAY[$3::text] WHERE data -> $4::text IS NOT NULL`,
+			tableName,
 		)
-		if _, err := tx.ExecContext(ctx, sqlStr); err != nil {
+		if _, err := tx.ExecContext(ctx, sqlStr, newName, oldName, oldName, oldName); err != nil {
 			return fmt.Errorf("迁移字段数据失败（%s -> %s）：%w", oldName, newName, err)
 		}
 	}
@@ -117,7 +117,7 @@ func cleanupOrphanedDataFields(ctx context.Context, tx *sql.Tx, userID, tableNam
 		return nil
 	}
 
-	pgArr := "{" + strings.Join(validNames, ",") + "}"
+	// 字段名列表经 pq.Array 编码后作为 text[] 参数传入，不手工拼 {"a,b"} 字面量。
 	// 只重写真正存在孤儿字段的行；系统清理动作不刷新 updated_at
 	sqlStr := fmt.Sprintf(`
 		UPDATE %s SET data = (
@@ -130,7 +130,7 @@ func cleanupOrphanedDataFields(ctx context.Context, tx *sql.Tx, userID, tableNam
 			WHERE NOT (e.key = ANY($1::text[]))
 		)
 	`, tableName)
-	_, err = tx.ExecContext(ctx, sqlStr, pgArr)
+	_, err = tx.ExecContext(ctx, sqlStr, pq.Array(validNames))
 	return err
 }
 

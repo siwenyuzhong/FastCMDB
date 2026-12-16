@@ -2765,12 +2765,14 @@ export default function ModelList() {
                 const existingModelIDs = new Set(models.map(m => m.model_id));
                 let modelId = data.model_id || '';
                 if (existingModelIDs.has(modelId)) {
-                    let baseId = modelId;
+                    const baseId = modelId;
+                    let candidate = `${baseId}_import`;
                     let n = 2;
-                    while (existingModelIDs.has(`${baseId}_import${n > 2 ? n : ''}`)) {
+                    while (existingModelIDs.has(candidate)) {
+                        candidate = `${baseId}_import${n}`;
                         n++;
                     }
-                    modelId = n > 2 ? `${baseId}_import${n}` : `${baseId}_import`;
+                    modelId = candidate;
                 }
 
                 // 关系引用归一化：文件内自引用(源环境uuid)映射到改名后的模型；其余按当前环境双键解析

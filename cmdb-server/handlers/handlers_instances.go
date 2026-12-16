@@ -1629,14 +1629,11 @@ func normalizeInstanceData(data map[string]any, fields []any, username string, i
 		}
 
 		if toBool(f["required"]) {
-			if v, ok := result[fname]; !ok || v == nil || v == "" {
+			if v, ok := result[fname]; !ok || isEmptyFieldValue(v) {
 				if fname != "status" {
 					errors = append(errors, fmt.Sprintf("%s 是必填字段", toStr(f["label"])))
 				}
 			}
-		}
-
-		if toBool(f["unique"]) && result[fname] != nil && result[fname] != "" {
 		}
 	}
 
@@ -1647,6 +1644,23 @@ func normalizeInstanceData(data map[string]any, fields []any, username string, i
 	}
 
 	return result, errors
+}
+
+// isEmptyFieldValue 判断必填校验下字段值是否视为「未填」：
+// nil、空字符串以及空数组（一对多/多对多关系会被归一化为 []any{}）都算未填；
+// 数字 0、布尔 false 等是有效取值，不在此列。
+func isEmptyFieldValue(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return true
+	case string:
+		return val == ""
+	case []any:
+		return len(val) == 0
+	case []string:
+		return len(val) == 0
+	}
+	return false
 }
 
 func isMultiRelation(relType string) bool {
