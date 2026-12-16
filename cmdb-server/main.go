@@ -92,6 +92,7 @@ type Config struct {
 	InspectionTools          string                      `yaml:"INSPECTION_TOOLS"`
 	Surveillance             SurveillanceCfg             `yaml:"SURVEILLANCE"`
 	Notification             NotificationConfigCfg       `yaml:"NOTIFICATION"`
+	ModelData                ModelDataCfg                `yaml:"MODEL_DATA"`
 	Feishu                   FeishuConfigCfg             `yaml:"FEISHU"`
 	AgentDir                 string                      `yaml:"AGENT_DIR"`
 	Agent                    AgentConfig                 `yaml:"Agent"`
@@ -120,6 +121,14 @@ type FeishuConfigCfg struct {
 
 type NotificationConfigCfg struct {
 	Ways []string `yaml:"ways"`
+}
+
+// ModelDataCfg 对应 local_config.yaml 顶层 MODEL_DATA 段。
+type ModelDataCfg struct {
+	// InstancesWithDefaults 部署级默认：true 时列表/详情/关系候选项接口返回的 data 会按模型字段定义
+	// 补齐缺失的键，让同一模型每条记录的键集合恒定（外部同步脚本按 data[field] 取值不再撞 KeyError）。
+	// 调用方仍可用 ?with_defaults=0 单点退回原始稀疏结构。配置文件里不写该段 = 关闭，保持既有行为。
+	InstancesWithDefaults *bool `yaml:"instances_with_defaults"`
 }
 
 type MonitorPresetCfg struct {
@@ -247,6 +256,8 @@ func loadConfig() (*Config, error) {
 		cfg.Server.ListenAddr = "0.0.0.0"
 	}
 	handlers.SetSelfAPI(cfg.Server.ListenAddr, cfg.Server.Port)
+	// 实例 data 稀疏补齐的部署级默认值：外部同步脚本不想逐个请求带 with_defaults=1 时在这里统一打开
+	handlers.SetInstancesWithDefaults(cfg.ModelData.InstancesWithDefaults != nil && *cfg.ModelData.InstancesWithDefaults)
 	// Redis 只认 SCHEDULER.redis_*（原先重复的顶层 REDIS 段已删除）；只写 host 时补默认端口
 	cfg.Scheduler.RedisAddr = normalizeRedisAddr(cfg.Scheduler.RedisAddr)
 	var raw map[string]any

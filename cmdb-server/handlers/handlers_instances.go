@@ -126,11 +126,13 @@ func GetModelInstancesCounts(w http.ResponseWriter, r *http.Request) {
 
 // @Summary      获取关联选项
 // @Description  获取指定模型定义的关联选项（实例列表）
+// @Description  传 with_defaults=1 时每个候选项的 data 会按模型定义补齐缺失键（与列表/详情同一开关）
 // @Tags         模型数据
 // @Accept       json
 // @Produce      json
 // @Param        model_definition_id  query     string  true   "Model definition ID"
 // @Param        display_field        query     string  false  "Field name to use as display label"
+// @Param        with_defaults        query     bool    false  "1(fill data keys missing from the model definition), 0(raw sparse data); 不传则用配置 MODEL_DATA.instances_with_defaults"
 // @Success      200                  {object}  RelationOptionsResponse
 // @Failure      400                  {object}  map[string]string
 // @Failure      404                  {object}  map[string]string
@@ -204,11 +206,19 @@ func RelationOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	parsedFields := parseFields(ms.Fields)
+	// 与列表/详情共用同一个开关：候选项接口也是外部取模型数据的入口（工具库参数选择器等），
+	// 键集合同样需要恒定。放在 hostFallback 之前解析，两条分支才能都用上。
+	withDefaults := withDefaultsEnabled(r)
+
 	hostFallback := func() {
 		options, err := queryHostsAsRelationOptions(ctx)
 		if err != nil {
 			JsonError(w, err.Error(), 500)
 			return
+		}
+		for i := range options {
+			options[i].Data = fillOptionData(options[i].Data, parsedFields, withDefaults)
 		}
 		JsonOK(w, RelationOptionsResponse{
 			Model: &RelationModel{
@@ -261,7 +271,6 @@ func RelationOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	parsedFields := parseFields(ms.Fields)
 	displayFieldName := strings.TrimSpace(r.URL.Query().Get("display_field"))
 	var primaryField map[string]any
 	if displayFieldName != "" {
@@ -393,7 +402,7 @@ func RelationOptions(w http.ResponseWriter, r *http.Request) {
 			Value:        inst.ID,
 			Label:        label,
 			InstanceID:   inst.ID,
-			Data:         inst.Data,
+			Data:         fillOptionData(inst.Data, parsedFields, withDefaults),
 			Bound:        boundTargets[inst.ID],
 			BoundOwnerID: boundOwners[inst.ID],
 		})
@@ -440,6 +449,8 @@ func parseInstanceData(raw json.RawMessage) map[string]any {
 // @Description  支持模糊匹配：?field_name__like=value
 // @Description  支持范围查询：?field_name__gte=value&field_name__lte=value
 // @Description  使用模型定义中定义的小写字段名作为查询参数
+// @Description  data 为稀疏存储：字段没存值时键可能整个不存在；with_defaults=1 按模型定义补齐缺失键（"" / [] / {} / null）
+// @Description  不传该参数时取配置 MODEL_DATA.instances_with_defaults 作为默认值
 // @Tags         模型数据
 // @Accept       json
 // @Produce      json
@@ -455,6 +466,7 @@ func parseInstanceData(raw json.RawMessage) map[string]any {
 // @Param        {field_name}__gt     query     string  false  "Greater than, e.g. age__gt=18"
 // @Param        {field_name}__lt     query     string  false  "Less than, e.g. age__lt=60"
 // @Param        filters              query     string  false  "JSON array of filter objects, e.g. [{\"InstanceId\":\"xxx\"},{\"status\":true}]"
+// @Param        with_defaults        query     bool    false  "1(fill keys missing from the model definition with type-appropriate empty values: \"\" / [] / {} / null) or 0(raw sparse data); 不传则取配置 MODEL_DATA.instances_with_defaults"
 // @Success      200  {object}  PaginatedResponse  "Paginated response with items ([]ModelInstance), total, page, per_page, pages"
 // @Failure      400                  {object}  map[string]string
 // @Failure      404                  {object}  map[string]string
@@ -718,7 +730,7 @@ func ListModelInstances(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		// Skip reserved params
-		if param == "model_definition_id" || param == "keyword" || param == "page" || param == "per_page" || param == "filter_groups" || param == "filters" {
+		if param == "model_definition_id" || param == "keyword" || param == "page" || param == "per_page" || param == "filter_groups" || param == "filters" || param == "with_defaults" {
 			continue
 		}
 
@@ -810,7 +822,7 @@ func ListModelInstances(w http.ResponseWriter, r *http.Request) {
 	`, tableName, whereClause), args...).Scan(&total)
 
 	rows, err := DB.QueryContext(ctx, fmt.Sprintf(`
-		SELECT t.id, t.user_id, COALESCE(u.username, ''), t.model_definition_id, t.data, t.created_at, t.updated_at,
+		SELECT t.id, t.user_id, COALESCE(NULLIF(u.username, ''), t.user_id), t.model_definition_id, t.data, t.created_at, t.updated_at,
 		       COALESCE(fat_fields.field_names, ARRAY[]::text[]),
 		       COALESCE(fat_fields.field_names, ARRAY[]::text[]) <> ARRAY[]::text[]
 		FROM %s t LEFT JOIN users u ON u.id = t.user_id
@@ -827,7 +839,7 @@ func ListModelInstances(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	writeInstancesResponse(w, rows, total, page, perPage)
+	writeInstancesResponse(w, rows, total, page, perPage, fields, withDefaultsEnabled(r), modelSetting.ModelID, modelSetting.Name)
 }
 
 func ParseValuesList(val string) []string {
@@ -1333,12 +1345,17 @@ func buildFieldCompare(fieldName, fieldType, op string, argIdx int) string {
 	}
 }
 
-func writeInstancesResponse(w http.ResponseWriter, rows *sql.Rows, total, page, perPage int) {
+func writeInstancesResponse(w http.ResponseWriter, rows *sql.Rows, total, page, perPage int, fields []any, withDefaults bool, modelID, modelName string) {
 	var result []ModelInstance
 	for rows.Next() {
 		var mi ModelInstance
 		if err := rows.Scan(&mi.ID, &mi.UserID, &mi.Username, &mi.ModelDefinitionID, &mi.Data, &mi.CreatedAt, &mi.UpdatedAt, pq.Array(&mi.FieldAlertFields), &mi.HasFieldAlerts); err != nil {
 			continue
+		}
+		// 整个列表都限定在同一个模型下，模型信息在循环外取一次即可，无需再 JOIN model_settings
+		mi.ModelID, mi.ModelName = modelID, modelName
+		if withDefaults {
+			mi.Data = fillInstanceDataDefaults(mi.Data, fields)
 		}
 		result = append(result, mi)
 	}
@@ -1358,6 +1375,7 @@ func writeInstancesResponse(w http.ResponseWriter, rows *sql.Rows, total, page, 
 // @Accept       json
 // @Produce      json
 // @Param        id   path      string  true  "Instance ID"
+// @Param        with_defaults query bool false "1(fill data keys missing from the model definition) or 0(raw sparse data); 不传则取配置 MODEL_DATA.instances_with_defaults"
 // @Success      200  {object}  ModelInstance
 // @Failure      404  {object}  map[string]string
 // @Failure      500  {object}  map[string]string
@@ -1370,13 +1388,14 @@ func GetModelInstance(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	var modelDefID, modelID string
+	var modelDefID, modelID, modelName string
+	var fieldsRaw json.RawMessage
 	err := DB.QueryRowContext(ctx, `
-		SELECT i.model_definition_id, ms.model_id
+		SELECT i.model_definition_id, ms.model_id, ms.name, ms.fields
 		FROM model_instance_index i
 		JOIN model_settings ms ON ms.id = i.model_definition_id
 		WHERE i.id=$1
-	`, id).Scan(&modelDefID, &modelID)
+	`, id).Scan(&modelDefID, &modelID, &modelName, &fieldsRaw)
 	if err != nil {
 		JsonError(w, "模型实例不存在", 404)
 		return
@@ -1385,13 +1404,18 @@ func GetModelInstance(w http.ResponseWriter, r *http.Request) {
 	tableName := GetPerInstanceTableNameByModelID(modelID)
 	var mi ModelInstance
 	row := DB.QueryRowContext(ctx, fmt.Sprintf(`
-		SELECT t.id, t.user_id, COALESCE(u.username, ''), t.model_definition_id, t.data, t.created_at, t.updated_at
+		SELECT t.id, t.user_id, COALESCE(NULLIF(u.username, ''), t.user_id), t.model_definition_id, t.data, t.created_at, t.updated_at
 		FROM %s t LEFT JOIN users u ON u.id = t.user_id WHERE t.id=$1
 	`, tableName), id)
 	err = row.Scan(&mi.ID, &mi.UserID, &mi.Username, &mi.ModelDefinitionID, &mi.Data, &mi.CreatedAt, &mi.UpdatedAt)
 	if err != nil {
 		JsonError(w, "模型实例不存在", 404)
 		return
+	}
+	mi.ModelID, mi.ModelName = modelID, modelName
+	// 详情与列表共用同一个 with_defaults 开关：同步脚本按 ID 回查单条时也要拿到恒定的键集合。
+	if withDefaultsEnabled(r) {
+		mi.Data = fillInstanceDataDefaults(mi.Data, parseFields(fieldsRaw))
 	}
 	JsonOK(w, mi)
 }
@@ -1485,6 +1509,13 @@ func normalizeInstanceData(data map[string]any, fields []any, username string, i
 		fname := toStr(f["name"])
 		ftype := toStr(f["type"])
 		existingVal, hasExisting := data[fname]
+		// 显式 null 一律按「未填」处理。读侧 with_defaults 会把无值的 number/float/boolean 补成 null，
+		// 而部分前端编辑框（如 VC 管理）是把接口返回的 data 原样 spread 进提交体的；
+		// 若把 null 当成有值往下走，toFloat64(nil)=0 / toBool(nil)=false 会把「没填」落库成真实的 0 / 无效，
+		// status 更会被误判为 false（数据状态翻成无效）。置为未填后走既有的缺省/必填校验/合并保留分支。
+		if existingVal == nil {
+			hasExisting = false
+		}
 
 		switch fname {
 		case "status":
@@ -1835,11 +1866,10 @@ func validateOneToOneConstraints(ctx context.Context, tx *sql.Tx, userID string,
 		// 独占约束：被引用目标只能归属当前模型中的一条记录。
 		// oneToOne（一对一）与 oneToMany（一对多）目标独占，冲突时报错拒绝；
 		// manyToOne（多对一）与 manyToMany（多对多）允许多源共享同一目标。
-		// 反向字段（auto_generated）的类型是取反后存下来的，必须按对端正向字段的类型判定。
+		// 反向字段（auto_generated）生成时类型已取反（如 A 的 oneToMany 在 B 侧是 manyToOne），
+		// 自身类型即代表「当前这一侧写值时目标是否独占」：
+		// manyToOne 反向字段允许多条记录共享同一目标，oneToMany 反向字段则要求目标独占。
 		exclusive := isExclusiveRelation(relType)
-		if toBool(rel["auto_generated"]) {
-			exclusive, _ = isInverseExclusiveDriven(ctx, tx, rel)
-		}
 		if !exclusive {
 			continue
 		}
@@ -1942,13 +1972,9 @@ func validateBatchExclusiveConflicts(ctx context.Context, tx *sql.Tx, items []*p
 			if !ok {
 				continue
 			}
-			// 独占判定不能只看字段自身的 relation_type：反向字段在生成时类型取反
-			// （A 的 oneToMany 在 B 侧写成 manyToOne），按自身类型会被判成非独占，
-			// 于是两条 B 可以同时绑定同一个 A。必须取对端正向字段的类型来判定。
+			// 独占判定一律按字段自身的 relation_type：反向字段生成时类型已取反，
+			// 自身类型就是该侧写值时的独占语义（manyToOne 允许共享，oneToMany 目标独占）。
 			exclusive := isExclusiveRelation(toStr(rel["relation_type"]))
-			if toBool(rel["auto_generated"]) {
-				exclusive, _ = isInverseExclusiveDriven(ctx, tx, rel)
-			}
 			if !exclusive {
 				continue
 			}

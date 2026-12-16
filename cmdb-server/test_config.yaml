@@ -78,6 +78,14 @@ SURVEILLANCE:
   # 指标检查并发
   metric_checker_concurrency: 20  # 指标检查并发数 (默认20，高并发可调到50)
 
+# 模型实例数据的读写行为
+MODEL_DATA:
+  # 实例 data 是稀疏存储：字段没值时键可能整个不存在（外部同步脚本按 data[field] 取值会 KeyError）。
+  # 打开后，列表 / 详情 / 关系候选项接口会按模型字段定义补齐缺失键（"" / [] / {} / null），
+  # 只补缺失键、不改动已有值；调用方仍可用 ?with_defaults=0 单点退回原始稀疏结构。
+  # 不写该段 = 关闭（保持历史行为）。改动需重启后端生效。
+  instances_with_defaults: false
+
 # 私钥加密密钥（AES-256-GCM，32位随机 base64，生产环境请更换）
 # 生成: openssl rand -base64 32
 # 流程：用户在巡检中心通过主机选择器（host picker）选择目标时，CMDB 用这个 key 对存库的密码/私钥进行 AES-256-GCM 解密后返回

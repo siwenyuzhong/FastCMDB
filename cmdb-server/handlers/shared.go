@@ -175,15 +175,19 @@ type ModelSetting struct {
 }
 
 type ModelInstance struct {
-	ID                string          `json:"id"`
-	UserID            string          `json:"user_id"`
-	Username          string          `json:"username"`
-	ModelDefinitionID string          `json:"model_definition_id"`
-	Data              json.RawMessage `json:"data" swaggerignore:"true"`
-	CreatedAt         string          `json:"created_at"`
-	UpdatedAt         string          `json:"updated_at"`
-	HasFieldAlerts    bool            `json:"has_field_alerts"`
-	FieldAlertFields  []string        `json:"field_alert_fields"`
+	ID                string `json:"id"`
+	UserID            string `json:"user_id"`
+	Username          string `json:"username"`
+	ModelDefinitionID string `json:"model_definition_id"`
+	// 可读性伴生字段：外部脚本/报表拿到 uuid 无法直接使用，这里一并给出模型的英文标识与显示名。
+	// uuid 字段本身保持不变——前端的筛选、编辑、批量操作都依赖 model_definition_id。
+	ModelID          string          `json:"model_id"`   // 模型英文标识（实例物理表名前缀），如 IPAddress
+	ModelName        string          `json:"model_name"` // 模型显示名，如 IP地址
+	Data             json.RawMessage `json:"data" swaggerignore:"true"`
+	CreatedAt        string          `json:"created_at"`
+	UpdatedAt        string          `json:"updated_at"`
+	HasFieldAlerts   bool            `json:"has_field_alerts"`
+	FieldAlertFields []string        `json:"field_alert_fields"`
 }
 
 type RelationOptionsResponse struct {

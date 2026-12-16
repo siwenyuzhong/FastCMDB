@@ -593,28 +593,6 @@ func pickForwardFieldOfSource(ms *ModelSetting, rel map[string]any) (string, map
 	return "", nil
 }
 
-// isInverseExclusiveDriven 判定「当前记录写入这个反向字段时，其实例是否被目标独占」。
-//
-// 不能只看字段自身的 relation_type：反向字段（auto_generated）在生成时类型是取反的，
-// A 的 oneToMany 落到 B 侧写成了 manyToOne。若按 manyToOne 判成非独占，就会出现
-// 两条 A 共享同一个 B、或两条 B 绑定同一个 A 这种「合法 JSON、非法语义」的数据。
-// 因此反向字段必须取对端正向字段的关系类型来判定。
-// 返回 (是否独占, 是否为反向字段且已解析到来源)；来源不存在时返回 (false, false)。
-func isInverseExclusiveDriven(ctx context.Context, tx *sql.Tx, rel map[string]any) (exclusive bool, resolvedSources bool) {
-	if !toBool(rel["auto_generated"]) {
-		return false, false
-	}
-	_, resolved := resolveInverseSourceField(ctx, tx, rel)
-	if resolved == nil {
-		return false, false
-	}
-	sf, _ := resolved["relation"].(map[string]any)
-	if sf == nil {
-		return false, true
-	}
-	return isExclusiveRelation(toStr(sf["relation_type"])), true
-}
-
 // getInverseFieldOf 在 fields 中查找「来源为 sourceModelID 模型里 sourceFieldID 字段」的反向字段。
 func getInverseFieldOf(fields []any, sourceModelID, sourceFieldID string) map[string]any {
 	for _, raw := range fields {
@@ -2042,11 +2020,9 @@ func resolveRelationValuesWithPlan(ctx context.Context, tx *sql.Tx, userID strin
 
 		targetTableName := GetPerInstanceTableName(&targetMS)
 		// oneToMany 虽是多值字段（A 端多选），但目标 B 仍独占，回填时也需防重复占用。
-		// 反向字段必须按对端正向字段的类型判定，否则回填会把已被占用的目标重新写回去。
+		// 反向字段生成时 relation_type 已取反（oneToMany→manyToOne 非独占，
+		// manyToOne→oneToMany 目标独占），按自身类型判定与前端可选目标保持一致。
 		exclusive := isExclusiveRelation(relType)
-		if toBool(rel["auto_generated"]) {
-			exclusive, _ = isInverseExclusiveDriven(ctx, tx, rel)
-		}
 
 		// 先按「实例 ID 精确存在」再按「主展示字段值」匹配，两种写法都保留，
 		// 便于导入既有环境（ID 锚点）与人工填写的模版（名称锚点）。

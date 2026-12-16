@@ -322,6 +322,59 @@ func TestMergeInverseMultiValueKeepsExisting(t *testing.T) {
 	}
 }
 
+// 批量独占冲突必须按字段自身的（反向字段已取反的）relation_type 判定。
+// 回归背景：IP段.assoc_ip 是 oneToMany（正向），IP地址.belong_net 是自动生成的反向 manyToOne。
+// 旧实现取对端正向字段的 relation_type 判独占，把 belong_net 误判为独占，
+// 导致多文件导入时多条 IP 共享同一网段被报「目标被多条记录同时绑定」。
+func TestValidateBatchExclusiveConflictsUsesFieldOwnType(t *testing.T) {
+	// 1) 反向 manyToOne（由正向 oneToMany 生成）：多条记录共享同一目标网段，合法
+	inverseShared := []any{
+		map[string]any{"id": "f-belong", "name": "belong_net", "label": "所属网段", "type": "relation",
+			"relation": map[string]any{
+				"model_id": "IPSegment", "relation_type": "manyToOne", "auto_generated": true,
+				"source_model_id": "IPSegment", "source_field_id": "f-assoc",
+			}},
+	}
+	items := []*preparedItem{
+		{model: &ModelSetting{ID: "ip-def"}, fields: inverseShared, data: map[string]any{"belong_net": "seg-1"}},
+		{model: &ModelSetting{ID: "ip-def"}, fields: inverseShared, data: map[string]any{"belong_net": "seg-1"}},
+	}
+	if errs := validateBatchExclusiveConflicts(nil, nil, items); len(errs) != 0 {
+		t.Errorf("反向 manyToOne 目标共享不应报独占冲突，got=%v", errs)
+	}
+
+	// 2) 正向 oneToMany（IP段.assoc_ip）：同一 IP 地址不能被两个网段同时绑定，仍须独占
+	forwardExclusive := []any{
+		map[string]any{"id": "f-assoc", "name": "assoc_ip", "label": "划分IP地址", "type": "relation",
+			"relation": map[string]any{
+				"model_id": "IPAddress", "relation_type": "oneToMany", "auto_generated": false,
+			}},
+	}
+	segItems := []*preparedItem{
+		{model: &ModelSetting{ID: "seg-def"}, fields: forwardExclusive, data: map[string]any{"assoc_ip": []any{"ip-1"}}},
+		{model: &ModelSetting{ID: "seg-def"}, fields: forwardExclusive, data: map[string]any{"assoc_ip": []any{"ip-1"}}},
+	}
+	if errs := validateBatchExclusiveConflicts(nil, nil, segItems); len(errs) == 0 {
+		t.Error("正向 oneToMany 同批绑定同一 IP 地址应报独占冲突")
+	}
+
+	// 3) 反向 oneToMany（由正向 manyToOne 生成）：目标独占，同批两条记录指向同一目标应报冲突
+	inverseExclusive := []any{
+		map[string]any{"id": "f-inv", "name": "assoc_x", "label": "关联X", "type": "relation",
+			"relation": map[string]any{
+				"model_id": "M-A", "relation_type": "oneToMany", "auto_generated": true,
+				"source_model_id": "M-A", "source_field_id": "f-rel",
+			}},
+	}
+	invItems := []*preparedItem{
+		{model: &ModelSetting{ID: "x-def"}, fields: inverseExclusive, data: map[string]any{"assoc_x": []any{"a-1"}}},
+		{model: &ModelSetting{ID: "x-def"}, fields: inverseExclusive, data: map[string]any{"assoc_x": []any{"a-1"}}},
+	}
+	if errs := validateBatchExclusiveConflicts(nil, nil, invItems); len(errs) == 0 {
+		t.Error("反向 oneToMany 同批绑定同一目标应报独占冲突")
+	}
+}
+
 // normalizeField 是落库前的那道归一化：模型配置保存时走的是它，
 // 不是校验函数里 normalizeField 的副本。若这里不归一化，one_to_one 之类的
 // 下划线写法会被原样写进 model_settings.fields，之后所有按字段自身

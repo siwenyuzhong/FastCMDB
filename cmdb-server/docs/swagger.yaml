@@ -762,6 +762,14 @@ definitions:
         type: string
       model_definition_id:
         type: string
+      model_id:
+        description: |-
+          可读性伴生字段：外部脚本/报表拿到 uuid 无法直接使用，这里一并给出模型的英文标识与显示名。
+          uuid 字段本身保持不变——前端的筛选、编辑、批量操作都依赖 model_definition_id。
+        type: string
+      model_name:
+        description: 模型显示名，如 IP地址
+        type: string
       updated_at:
         type: string
       user_id:
@@ -852,6 +860,53 @@ definitions:
       id:
         type: string
       name:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  handlers.OpsWorkorder:
+    properties:
+      action:
+        type: string
+      applicant:
+        type: string
+      applicant_id:
+        type: string
+      category_key:
+        type: string
+      created_at:
+        type: string
+      device_instance_id:
+        type: string
+      device_name:
+        type: string
+      device_url:
+        type: string
+      execute_result:
+        type: string
+      executed_at:
+        type: string
+      id:
+        type: string
+      order_no:
+        type: string
+      priority:
+        type: string
+      purpose:
+        type: string
+      remark:
+        type: string
+      review_note:
+        type: string
+      reviewed_at:
+        type: string
+      reviewed_by:
+        type: string
+      seq_num:
+        type: integer
+      status:
+        type: string
+      title:
         type: string
       updated_at:
         type: string
@@ -1510,6 +1565,9 @@ definitions:
     type: object
   scheduler.SchedulerInfo:
     properties:
+      cpu_count:
+        description: CPUCount 是并发默认值（NumCPU*5）的来源，诊断时用来确认机器实际拿到了几核。
+        type: integer
       instance_id:
         type: string
       lock_ttl_ms:
@@ -3692,7 +3750,7 @@ paths:
       - 认证
   /auth/me:
     get:
-      description: 返回已认证用户的信息
+      description: 返回已认证用户的信息（含个人导航样式偏好 nav_style：”=跟随全局默认）
       produces:
       - application/json
       responses:
@@ -3702,6 +3760,35 @@ paths:
             additionalProperties: true
             type: object
       summary: 获取当前用户信息
+      tags:
+      - 认证
+  /auth/me/nav-style:
+    put:
+      consumes:
+      - application/json
+      description: 为当前登录用户保存导航栏样式偏好（sidebar/launchpad/空串恢复跟随全局默认），即时生效
+      parameters:
+      - description: '{\'
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 设置个人导航样式
       tags:
       - 认证
   /auth/register:
@@ -3745,6 +3832,58 @@ paths:
       summary: 用户注册
       tags:
       - 认证
+  /brand-images/files/{filename}:
+    get:
+      description: 根据文件名返回已上传的品牌图片（免鉴权，供登录页展示）
+      parameters:
+      - description: 文件名
+        in: path
+        name: filename
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 获取品牌图片
+      tags:
+      - 系统配置
+  /brand-images/upload:
+    post:
+      consumes:
+      - multipart/form-data
+      description: 上传登录页品牌 Logo / 站点图标 / AI 头像图片，返回可直接填入配置的 URL
+      parameters:
+      - description: 图片文件
+        in: formData
+        name: file
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 上传品牌图片
+      tags:
+      - 系统配置
   /chat:
     post:
       consumes:
@@ -4626,6 +4765,25 @@ paths:
       summary: 调试执行超时
       tags:
       - 技能调试
+  /fortigate/policies:
+    get:
+      description: 按「模型数据-防火墙」实例解析设备连接信息，代理查询 FortiGate 策略路由列表
+      parameters:
+      - description: 防火墙模型实例ID（留空取第一台可用设备）
+        in: query
+        name: device
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 查询防火墙策略路由
+      tags:
+      - 运维工单
   /global-search:
     get:
       description: 模糊检索 CMDB 模型定义以及全部模型实例数据
@@ -7116,6 +7274,8 @@ paths:
         支持模糊匹配：?field_name__like=value
         支持范围查询：?field_name__gte=value&field_name__lte=value
         使用模型定义中定义的小写字段名作为查询参数
+        data 为稀疏存储：字段没存值时键可能整个不存在；with_defaults=1 按模型定义补齐缺失键（"" / [] / {} / null）
+        不传该参数时取配置 MODEL_DATA.instances_with_defaults 作为默认值
       parameters:
       - description: Model definition ID
         in: query
@@ -7167,6 +7327,11 @@ paths:
         in: query
         name: filters
         type: string
+      - description: '1(fill keys missing from the model definition with type-appropriate
+          empty values: \'
+        in: query
+        name: with_defaults
+        type: boolean
       produces:
       - application/json
       responses:
@@ -7249,6 +7414,11 @@ paths:
         name: id
         required: true
         type: string
+      - description: 1(fill data keys missing from the model definition) or 0(raw
+          sparse data); 不传则取配置 MODEL_DATA.instances_with_defaults
+        in: query
+        name: with_defaults
+        type: boolean
       produces:
       - application/json
       responses:
@@ -7485,7 +7655,7 @@ paths:
     delete:
       consumes:
       - application/json
-      description: 根据ID列表批量删除多个模型实例，失败的项目跳过，其余项目继续处理
+      description: 提交批量删除异步任务；后台逐条清理关联并删除，失败的项目跳过，其余项目继续处理
       parameters:
       - description: '{\'
         in: body
@@ -7497,7 +7667,8 @@ paths:
       - application/json
       responses:
         "200":
-          description: '{\"code\":200,\"message\":\"批量删除完成，成功 N 条，失败 M 条\",\"success_count\":N,\"errors\":[...]}'
+          description: '{\"code\":200,\"job_id\":\"...\",\"status\":\"pending\",\"total_count\":N,\"message\":\"批量删除任务已提交，共
+            N 条数据\"}'
           schema:
             additionalProperties: true
             type: object
@@ -7955,7 +8126,9 @@ paths:
     get:
       consumes:
       - application/json
-      description: 获取指定模型定义的关联选项（实例列表）
+      description: |-
+        获取指定模型定义的关联选项（实例列表）
+        传 with_defaults=1 时每个候选项的 data 会按模型定义补齐缺失键（与列表/详情同一开关）
       parameters:
       - description: Model definition ID
         in: query
@@ -7966,6 +8139,11 @@ paths:
         in: query
         name: display_field
         type: string
+      - description: 1(fill data keys missing from the model definition), 0(raw sparse
+          data); 不传则用配置 MODEL_DATA.instances_with_defaults
+        in: query
+        name: with_defaults
+        type: boolean
       produces:
       - application/json
       responses:
@@ -9021,6 +9199,84 @@ paths:
       summary: 测试通知配置
       tags:
       - 通知配置
+  /ops-workorders:
+    get:
+      description: 分页查询运维工单，支持 category_key / status / search 过滤
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 工单列表
+      tags:
+      - 运维工单
+    post:
+      consumes:
+      - application/json
+      description: 提交防火墙策略路由操作申请，生成工单并向飞书审批人发送审批卡片
+      parameters:
+      - description: '{category_key, action: disable|enable, seq_num, priority, purpose,
+          remark}'
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handlers.OpsWorkorder'
+      summary: 提交运维工单
+      tags:
+      - 运维工单
+  /ops-workorders/{id}:
+    get:
+      description: 返回工单本体、留痕时间线与 can_approve/can_cancel 权限标记
+      parameters:
+      - description: 工单ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 工单详情
+      tags:
+      - 运维工单
+  /ops-workorders/{id}/review:
+    post:
+      consumes:
+      - application/json
+      description: body {"decision":"approve"|"reject","comment":"..."}；通过后自动执行防火墙操作
+      parameters:
+      - description: 工单ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 审批工单
+      tags:
+      - 运维工单
   /orchestration/executions/{execId}:
     get:
       consumes:
@@ -10890,6 +11146,62 @@ paths:
       summary: 生成AI脚本
       tags:
       - AI脚本
+  /scripts/export:
+    post:
+      consumes:
+      - application/json
+      description: 将选中的工具打包为 zip：包含脚本源码、输入/输出参数以及全部三方依赖包原始文件
+      parameters:
+      - description: '{\'
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/zip
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 批量导出工具
+      tags:
+      - 脚本
+  /scripts/import:
+    post:
+      consumes:
+      - multipart/form-data
+      description: 从导出的 zip 包导入工具，恢复脚本参数与三方依赖包
+      parameters:
+      - description: 工具导出 zip 包
+        in: formData
+        name: file
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: 一键导入工具
+      tags:
+      - 脚本
   /ssh-history:
     get:
       description: 分页查询SSH命令执行历史记录
