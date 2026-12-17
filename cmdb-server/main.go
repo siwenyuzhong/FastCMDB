@@ -2614,8 +2614,15 @@ func applyDynamicConfig(key string, value json.RawMessage) error {
 		}
 		handlers.InitNotificationConfigWays(ways)
 		logging.Logf("CMDB", "NOTIFICATION 已热更新: %v", ways)
+	case "ARK":
+		// ARK 每次登录请求都由 loadArkConfig 实时读 config 表，无需内存注入；
+		// 这里只做一次结构校验，避免把无法解析的值写进库。
+		if _, err := handlers.ParseArkValue(value); err != nil {
+			return err
+		}
+		return nil
 	case "NAVIGATIONBAR_STYLE", "LOGIN_PAGE":
-		// 这两项本就按请求实时从 config 表读取（RuntimeConfig / getLoginMode），无需内存注入
+		// 这两项本就按请求实时从 config 表读取（RuntimeConfig），无需内存注入
 		return nil
 	default:
 		return fmt.Errorf("未知配置项: %s", key)

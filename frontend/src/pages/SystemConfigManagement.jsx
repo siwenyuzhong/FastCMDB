@@ -43,6 +43,18 @@ const FORM_SCHEMAS = {
             ]},
         ],
     },
+    ARK: {
+        icon: 'bi bi-shield-lock',
+        shape: 'fields',
+        fields: [
+            {name: 'enabled', label: '启用方舟登录', type: 'boolean'},
+            {name: 'base_url', label: '方舟认证服务地址 (base_url)', type: 'text', placeholder: 'http://ark.example.com:8080'},
+            {name: 'login_path', label: '账密认证接口路径 (login_path)', type: 'text', placeholder: 'login'},
+            {name: 'timeout_sec', label: '请求超时（秒）', type: 'number', placeholder: '10'},
+            {name: 'auto_create_user', label: '首次登录自动创建同名本地用户', type: 'boolean'},
+            {name: 'default_email_domain', label: '默认邮箱域名（可选）', type: 'text', placeholder: 'example.com'},
+        ],
+    },
     NOTIFICATION: {
         icon: 'bi bi-bell',
         shape: 'ways',
@@ -116,6 +128,10 @@ function summarize(key, value) {
             return [value.brand_title, value.index_title].filter(Boolean).join(' / ') || '默认品牌';
         case 'NOTIFICATION':
             return (value.ways && value.ways.length) ? value.ways.join('、') : '未启用任何通知方式';
+        case 'ARK':
+            return value.enabled
+                ? `已启用 · ${value.base_url || '未填写认证服务地址'}`
+                : '未启用';
         case 'PYTHON_PATH':
         case 'PYTHON2_PATH':
             return String(value);
@@ -224,6 +240,44 @@ function BrandImageField({value, placeholder, uploading, onChange, onUpload}) {
     );
 }
 
+// 通用字段控件：账号/密码/数字/下拉/图片/布尔，供各配置表单复用。
+function FieldControl({field: f, value, onChange, uploading, onUpload}) {
+    if (f.type === 'boolean') {
+        return (
+            <label style={{display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer'}}>
+                <input type="checkbox" checked={value === true} onChange={e => onChange(e.target.checked)}/>
+                {f.label}
+            </label>
+        );
+    }
+    return (
+        <div>
+            <label style={labelStyle}>{f.label}{f.required && <span style={{color: '#ef4444'}}> *</span>}</label>
+            {f.type === 'image' ? (
+                <BrandImageField
+                    value={value || ''}
+                    placeholder={f.placeholder || ''}
+                    uploading={!!uploading}
+                    onChange={onChange}
+                    onUpload={onUpload}
+                />
+            ) : f.type === 'select' ? (
+                <select value={value || ''} onChange={e => onChange(e.target.value)} className="syscfg-select">
+                    <option value="">未设置</option>
+                    {f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+            ) : (
+                <input type={f.type === 'password' ? 'password' : (f.type === 'number' ? 'number' : 'text')}
+                       step={f.step}
+                       value={value ?? ''}
+                       onChange={e => onChange(e.target.value)}
+                       placeholder={f.placeholder || ''}
+                       style={inputStyle}/>
+            )}
+        </div>
+    );
+}
+
 export default function SystemConfigManagement() {
     const {theme, toggleTheme} = useTheme();
     const {user, logout} = useAuth();
@@ -300,16 +354,23 @@ export default function SystemConfigManagement() {
             setNotice(null);
             return;
         }
+        const arkItem = items.find(i => i.key === 'ARK');
         setEditing({
             key: item.key,
             name: item.name,
             original: item.value,
             form: toForm(item.key, item.value),
+            // 登录方式选择方舟时，方舟登录配置同一张表单里维护（保存时先写 ARK 再写 LOGIN_PAGE）
+            ...(item.key === 'LOGIN_PAGE' ? {
+                arkOriginal: arkItem ? arkItem.value : null,
+                arkForm: toForm('ARK', arkItem ? arkItem.value : null),
+            } : {}),
         });
         setNotice(null);
     };
 
     const setField = (name, v) => setEditing(p => ({...p, form: {...p.form, [name]: v}}));
+    const setArkField = (name, v) => setEditing(p => ({...p, arkForm: {...(p.arkForm || {}), [name]: v}}));
 
     // 上传品牌图片：成功后把返回的 URL 直接回填到对应字段（与手填路径等价）。
     const uploadBrandImage = async (field, file) => {
@@ -400,6 +461,33 @@ export default function SystemConfigManagement() {
                 setNotice({type: 'ok', text: `「${editing.name}」已保存并即时生效，无需重启服务`});
                 fetchItems();
                 return;
+            }
+            // 登录方式里同时维护方舟配置：必须先保存 ARK，再保存 LOGIN_PAGE
+            // （后端在 login_mode=ark 时要求方舟已启用，否则会拒绝保存）。
+            if (editing.key === 'LOGIN_PAGE') {
+                const mode = editing.form.login_mode || 'all';
+                const needArk = mode === 'ark' || mode === 'all';
+                if (mode === 'ark') {
+                    const ark = editing.arkForm || {};
+                    const baseURL = String(ark.base_url || '').trim();
+                    if (ark.enabled !== true || !baseURL) {
+                        setNotice({type: 'err', text: '选择「仅方舟登录」时必须勾选「启用方舟登录」并填写方舟认证服务地址'});
+                        return;
+                    }
+                }
+                if (needArk) {
+                    const arkValue = fromForm('ARK', editing.arkForm || {}, editing.arkOriginal);
+                    const arkResp = await fetch(`${cmdbBase}/api/system-configs/ARK`, {
+                        method: 'PUT',
+                        headers: {'Content-Type': 'application/json', ...authHeaders()},
+                        body: JSON.stringify({value: arkValue}),
+                    });
+                    const arkData = await arkResp.json().catch(() => ({}));
+                    if (!arkResp.ok) {
+                        setNotice({type: 'err', text: '方舟登录配置保存失败: ' + (arkData.error || arkResp.status)});
+                        return;
+                    }
+                }
             }
             const value = fromForm(editing.key, editing.form, editing.original);
             const resp = await fetch(`${cmdbBase}/api/system-configs/${editing.key}`, {
@@ -552,45 +640,41 @@ export default function SystemConfigManagement() {
         }
         return (
             <div style={{display: 'flex', flexDirection: 'column', gap: 14}}>
-                {schema.fields.map(f => {
-                    if (f.type === 'boolean') {
-                        return (
-                            <label key={f.name} style={{display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer'}}>
-                                <input type="checkbox" checked={editing.form[f.name] === true}
-                                       onChange={e => setField(f.name, e.target.checked)}/>
-                                {f.label}
-                            </label>
-                        );
-                    }
-                    return (
-                        <div key={f.name}>
-                            <label style={labelStyle}>{f.label}{f.required && <span style={{color: '#ef4444'}}> *</span>}</label>
-                            {f.type === 'image' ? (
-                                <BrandImageField
-                                    value={editing.form[f.name] || ''}
-                                    placeholder={f.placeholder || ''}
-                                    uploading={uploadingField === f.name}
-                                    onChange={v => setField(f.name, v)}
-                                    onUpload={file => uploadBrandImage(f.name, file)}
-                                />
-                            ) : f.type === 'select' ? (
-                                <select value={editing.form[f.name] || ''}
-                                        onChange={e => setField(f.name, e.target.value)}
-                                        className="syscfg-select">
-                                    <option value="">未设置</option>
-                                    {f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                                </select>
-                            ) : (
-                                <input type={f.type === 'password' ? 'password' : (f.type === 'number' ? 'number' : 'text')}
-                                       step={f.step}
-                                       value={editing.form[f.name] ?? ''}
-                                       onChange={e => setField(f.name, e.target.value)}
-                                       placeholder={f.placeholder || ''}
-                                       style={inputStyle}/>
-                            )}
+                {schema.fields.map(f => (
+                    <div key={f.name}>
+                        <FieldControl
+                            field={f}
+                            value={editing.form[f.name]}
+                            onChange={v => setField(f.name, v)}
+                            uploading={uploadingField === f.name}
+                            onUpload={file => uploadBrandImage(f.name, file)}
+                        />
+                    </div>
+                ))}
+                {editing.key === 'LOGIN_PAGE' && (editing.form.login_mode === 'ark' || editing.form.login_mode === 'all') && (
+                    <div style={{marginTop: 4, paddingTop: 14, borderTop: '1px dashed var(--border-2)'}}>
+                        <div style={{fontSize: 13, fontWeight: 600, marginBottom: 4}}>
+                            <i className="bi bi-shield-lock"/> 方舟登录配置
+                            {editing.form.login_mode === 'ark' && <span style={{color: '#ef4444'}}> *</span>}
                         </div>
-                    );
-                })}
+                        <p style={{fontSize: 12, color: 'var(--text-3)', margin: '0 0 12px'}}>
+                            {editing.form.login_mode === 'ark'
+                                ? '当前为「仅方舟登录」：必须启用方舟登录并填写认证服务地址，否则平台将没有可用的登录入口。'
+                                : '登录页会同时展示方舟登录入口；不需要时可不启用，留空即可。'}
+                        </p>
+                        <div style={{display: 'flex', flexDirection: 'column', gap: 14}}>
+                            {FORM_SCHEMAS.ARK.fields.map(f => (
+                                <div key={`ark-${f.name}`}>
+                                    <FieldControl
+                                        field={f}
+                                        value={(editing.arkForm || {})[f.name]}
+                                        onChange={v => setArkField(f.name, v)}
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
             </div>
         );
     };

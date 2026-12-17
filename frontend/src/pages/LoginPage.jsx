@@ -28,6 +28,9 @@ export default function LoginPage() {
     const showArk = (loginMode === 'ark' || loginMode === 'all') && arkLoginEnabled;
     const showNormal = loginMode === 'common' || loginMode === 'all';
     const showTabs = showArk && showNormal;
+    // login_mode=ark 但方舟未启用时，两种登录都不可用：必须明确提示，不能静默回落到普通登录
+    // （后端会以 login_mode=ark 拒绝普通登录，静默回落只会让用户反复撞 403）。
+    const noLoginAvailable = !showArk && !showNormal;
     const [loginTab, setLoginTab] = useState(showArk && !showNormal ? 'ark' : 'normal');
 
     const isImage = (val) => /\.(png|jpe?g|gif|svg|ico|webp|bmp)$/i.test(val);
@@ -98,6 +101,10 @@ export default function LoginPage() {
     };
 
     const handleAction = async (action) => {
+        if (noLoginAvailable) {
+            toast.error('方舟登录未启用，请联系管理员在「配置管理 → 方舟登录」中启用');
+            return;
+        }
         if (!form.username.trim() || !form.password) {
             toast.error('请输入用户名和密码');
             return;
@@ -151,7 +158,9 @@ export default function LoginPage() {
 
                         <div className="lp-card-heading">欢迎登录</div>
                         <div className="lp-card-sub">
-                            {loginTab === 'ark' ? '请使用您的方舟认证账号登录系统' : '请使用您的CMDB认证账号登录系统'}
+                            {noLoginAvailable
+                                ? '方舟登录未启用，请联系管理员在「配置管理 → 方舟登录」中启用'
+                                : (loginTab === 'ark' ? '请使用您的方舟认证账号登录系统' : '请使用您的CMDB认证账号登录系统')}
                         </div>
 
                         {showTabs && (
@@ -215,7 +224,7 @@ export default function LoginPage() {
                         <button
                             className="lp-btn lp-btn-primary"
                             onClick={() => handleAction(loginTab === 'ark' ? 'ark' : 'login')}
-                            disabled={submitting}
+                            disabled={submitting || noLoginAvailable}
                         >
                             {submitting ? '登录中…' : (loginTab === 'ark' ? '登录' : '登录')}
                         </button>

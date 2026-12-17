@@ -198,6 +198,13 @@ func GrantArkFirstLoginPermissions(ctx context.Context, userID string) (granted 
 	return affected > 0, nil
 }
 
+// ArkLoginReady 表示方舟登录当前是否真正可用：已配置、已启用且填写了认证服务地址。
+// login_mode=ark 但方舟不可用时，平台会失去所有登录入口，因此读取登录方式时要以此做兜底。
+func ArkLoginReady() bool {
+	cfg, err := loadArkConfig()
+	return err == nil && cfg.Enabled && strings.TrimSpace(cfg.BaseURL) != ""
+}
+
 // ArkLoginHandler 方舟(ARK)三方登录
 // @Summary      方舟三方登录
 // @Description  使用方舟账号密码对接三方认证，成功后返回 CMDB 自身 Bearer Token
@@ -211,11 +218,8 @@ func GrantArkFirstLoginPermissions(ctx context.Context, userID string) (granted 
 // @Failure      500   {object}  map[string]string
 // @Router       /auth/ark/login [post]
 func ArkLoginHandler(w http.ResponseWriter, r *http.Request) {
-	if getLoginMode() == "common" {
-		JsonError(w, "当前平台仅开启普通登录，方舟登录不可用", 403)
-		log.Printf("[ArkLogin] msg=%s code=%d", "方舟登录已被 login_mode=common 关闭", 403)
-		return
-	}
+	// login_mode 只约束登录页展示，接口侧仍允许方舟账号换取 Token（脚本/自动化可用）；
+	// 是否真正可用由 ARK 配置（enabled + base_url）决定。
 	cfg, err := loadArkConfig()
 	if err != nil {
 		JsonError(w, "方舟登录未启用或未配置", 403)

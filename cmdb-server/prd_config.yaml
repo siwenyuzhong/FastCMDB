@@ -92,13 +92,8 @@ MODEL_DATA:
 # 流程：用户在巡检中心通过主机选择器（host picker）选择目标时，CMDB 用这个 key 对存库的密码/私钥进行 AES-256-GCM 解密后返回
 ENCRYPTION_KEY: 'CHANGE_ME_TO_A_RANDOM_32BYTE_BASE64_KEY=='
 
-# 方舟(ARK)三方登录对接配置
-ARK:
-  enabled: true                                       # 是否启用"方舟登录"入口（前端登录页会显示对应 tab）
-  base_url: ""         # 方舟认证服务地址（用户填写）
-  login_path: "login"                                 # 账密认证接口路径，拼接到 base_url 之后
-  timeout_sec: 10                                     # 请求三方接口超时（秒）
-  auto_create_user: true                              # 方舟首次登录成功后，是否在 CMDB 自动创建同名本地用户
+# 方舟(ARK)三方登录与登录页品牌（LOGIN_PAGE）统一在「配置管理」页面维护，
+# 不再从本地配置文件同步（config 表是唯一来源）。
 
 # 登录会话（Bearer Token）配置
 SESSION:

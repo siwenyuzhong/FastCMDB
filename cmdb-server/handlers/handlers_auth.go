@@ -60,26 +60,6 @@ func hashPassword(password string) string {
 // DefaultSessionTTL 未配置或配置非法时的默认会话有效期
 const DefaultSessionTTL = 7 * 24 * time.Hour
 
-// getLoginMode 动态读取登录方式配置（local_config.yaml LOGIN_PAGE.login_mode，同步到 DB config 表）。
-// 取值：common=仅普通登录 / ark=仅方舟登录 / all=两者都显示。缺省或非法按 all 处理。
-func getLoginMode() string {
-	var value string
-	if err := DB.QueryRow(`SELECT value FROM config WHERE key='LOGIN_PAGE'`).Scan(&value); err != nil {
-		return "all"
-	}
-	var pageConfig map[string]any
-	if err := json.Unmarshal([]byte(value), &pageConfig); err != nil {
-		return "all"
-	}
-	if mode, ok := pageConfig["login_mode"].(string); ok {
-		switch strings.ToLower(strings.TrimSpace(mode)) {
-		case "common", "ark", "all":
-			return strings.ToLower(strings.TrimSpace(mode))
-		}
-	}
-	return "all"
-}
-
 // getSessionTTL 动态读取登录会话有效期。
 // 优先从数据库 config 表（key='SESSION'，由 local_config.yaml 同步而来）读取 ttl_hours，
 // 缺失或非法时回退到默认 7 天。每次签发 Token 都会读取，改配置后即时生效。
@@ -258,11 +238,8 @@ func isDefaultAdminPassword(storedHash string) bool {
 // @Failure      500   {object}  map[string]string
 // @Router       /auth/login [post]
 func LoginHandler(w http.ResponseWriter, r *http.Request) {
-	if getLoginMode() == "ark" {
-		JsonError(w, "当前平台仅开启方舟登录，普通登录不可用", 403)
-		log.Printf("[Login] msg=%s code=%d", "普通登录已被 login_mode=ark 关闭", 403)
-		return
-	}
+	// login_mode 只约束登录页展示哪种登录入口，不约束后端接口：
+	// 工具库脚本、MCP、巡检等仍需要用它自己的 CMDB 账号换取 Token。
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`

@@ -37,6 +37,7 @@ var managedSystemConfigs = []ManagedSystemConfig{
 	{Key: "THINK_MODEL", Name: "AI 大模型", Description: "首页对话、AI 助手、巡检 AI 分析、AI 生成脚本使用的统一大模型配置；保存后立即生效"},
 	{Key: "NAVIGATIONBAR_STYLE", Name: "导航栏样式", Description: "全局默认导航样式：sidebar=左侧侧边栏导航 / launchpad=顶栏 Launchpad 宫格启动模块；用户可在顶栏个人菜单设置自己的导航样式，个人设置优先于本默认值"},
 	{Key: "LOGIN_PAGE", Name: "登录页面品牌", Description: "登录页与顶栏展示的品牌信息（标题、Logo、注册开关、登录方式等）；刷新页面即生效"},
+	{Key: "ARK", Name: "方舟登录", Description: "方舟三方登录对接配置（启用开关、认证服务地址、登录接口、超时、自动建号）；保存后立即生效，登录页刷新即可看到方舟登录入口（登录方式选择 ark 时会校验是否已启用）"},
 	{Key: "NOTIFICATION", Name: "通知方式", Description: "允许使用的告警/通知渠道白名单（邮件通知、企业微信、飞书通知、钉钉通知、Webhook）；保存后立即生效"},
 	{Key: "PYTHON_PATH", Name: "Python3 解释器路径", Description: "服务端执行脚本（工具执行/调试/编排/巡检/监控）使用的 python3 解释器；保存后立即生效"},
 	{Key: "PYTHON2_PATH", Name: "Python2 解释器路径", Description: "字段展示脚本使用 python2 时调用的解释器；保存后立即生效"},
@@ -177,6 +178,30 @@ func ParseFeishuValue(raw []byte) (FeishuConfig, error) {
 	}, nil
 }
 
+// ParseArkValue 解析 ARK（方舟三方登录）的 JSON 值。
+// 与 loadArkConfig 的读取口径保持一致，页面保存的就是登录时真正消费的结构。
+func ParseArkValue(raw []byte) (ArkConfig, error) {
+	var in ArkConfig
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return ArkConfig{}, fmt.Errorf("ARK 应为 JSON 对象: %w", err)
+	}
+	cfg := ArkConfig{
+		Enabled:            in.Enabled,
+		BaseURL:            strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
+		LoginPath:          strings.TrimSpace(in.LoginPath),
+		TimeoutSec:         in.TimeoutSec,
+		AutoCreateUser:     in.AutoCreateUser,
+		DefaultEmailDomain: strings.TrimSpace(in.DefaultEmailDomain),
+	}
+	if cfg.LoginPath == "" {
+		cfg.LoginPath = "login"
+	}
+	if cfg.TimeoutSec <= 0 {
+		cfg.TimeoutSec = 10
+	}
+	return cfg, nil
+}
+
 // ParseNotificationWays 解析 NOTIFICATION 的 JSON 值（{"ways": [...]}）。
 func ParseNotificationWays(raw []byte) ([]string, error) {
 	var in struct {
@@ -240,8 +265,31 @@ func validateSystemConfigValue(key string, raw json.RawMessage) (json.RawMessage
 			default:
 				return nil, fmt.Errorf("LOGIN_PAGE.login_mode 仅支持 common / ark / all")
 			}
+			// 仅方舟登录会把普通登录彻底关掉；方舟未启用时保存会让平台无法登录，这里直接拦下。
+			if mode == "ark" && !ArkLoginReady() {
+				return nil, fmt.Errorf("选择「仅方舟登录」前，请先在「方舟登录」配置中启用并填写认证服务地址")
+			}
 		}
 		return json.Marshal(obj)
+	case "ARK":
+		a, err := ParseArkValue(raw)
+		if err != nil {
+			return nil, err
+		}
+		if a.Enabled && a.BaseURL == "" {
+			return nil, fmt.Errorf("启用方舟登录时 ARK.base_url 不能为空")
+		}
+		if a.Enabled && a.LoginPath == "" {
+			return nil, fmt.Errorf("启用方舟登录时 ARK.login_path 不能为空")
+		}
+		return json.Marshal(map[string]any{
+			"enabled":              a.Enabled,
+			"base_url":             a.BaseURL,
+			"login_path":           a.LoginPath,
+			"timeout_sec":          a.TimeoutSec,
+			"auto_create_user":     a.AutoCreateUser,
+			"default_email_domain": a.DefaultEmailDomain,
+		})
 	case "NOTIFICATION":
 		ways, err := ParseNotificationWays(raw)
 		if err != nil {

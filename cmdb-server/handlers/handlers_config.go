@@ -215,6 +215,12 @@ func RuntimeConfig(w http.ResponseWriter, r *http.Request) {
 		case "LOGIN_PAGE":
 			var pageConfig map[string]any
 			if err := json.Unmarshal([]byte(value), &pageConfig); err == nil {
+				// login_mode 只控制登录页展示什么入口：方舟不可用时若仍下发 ark，
+				// 登录页会一个入口都没有，因此按 all 下发，保证页面可用。
+				// （后端接口不受 login_mode 限制，脚本/自动化始终可用 CMDB 账号登录）
+				if mode, _ := pageConfig["login_mode"].(string); strings.EqualFold(strings.TrimSpace(mode), "ark") && !ArkLoginReady() {
+					pageConfig["login_mode"] = "all"
+				}
 				result["LOGIN_PAGE"] = pageConfig
 			}
 		case "ARK":

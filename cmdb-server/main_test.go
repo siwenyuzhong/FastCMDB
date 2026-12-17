@@ -35,9 +35,9 @@ func TestExecTimeoutSectionParses(t *testing.T) {
 		}
 
 		// 再用结构体解析，确认每个键都能落到 Config 字段上
-		// （配置文件里还有 ARK/SESSION/SURVEILLANCE 等由其他子系统读取的段，所以不能用严格模式；
-		//  THINK_MODEL/LOGIN_PAGE/NAVIGATIONBAR_STYLE/NOTIFICATION/PYTHON*_PATH/FEISHU 已改由
-		//  「配置管理」页面维护（config 表为唯一来源），不再出现在配置文件中）
+		// （配置文件里还有 SESSION/SURVEILLANCE 等由其他子系统读取的段，所以不能用严格模式；
+		//  THINK_MODEL/LOGIN_PAGE/ARK/NAVIGATIONBAR_STYLE/NOTIFICATION/PYTHON*_PATH/FEISHU/OPS_WORKORDER
+		//  已改由「配置管理」页面维护（config 表为唯一来源），不再出现在配置文件中）
 		var cfg Config
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			t.Fatalf("%s 解析失败: %v", name, err)
