@@ -805,6 +805,12 @@ export const api = {
         return res.json();
     },
 
+    // Password Management API
+    listPasswordEntries: () => request('/password-entries'),
+    createPasswordEntry: (data) => request('/password-entries', {method: 'POST', body: data}),
+    updatePasswordEntry: (id, data) => request(`/password-entries/${id}`, {method: 'PUT', body: data}),
+    deletePasswordEntry: (id) => request(`/password-entries/${id}`, {method: 'DELETE'}),
+
     // Permissions API
     listPermissions: () => request('/permissions'),
     createPermission: (data) => request('/permissions', {method: 'POST', body: data}),

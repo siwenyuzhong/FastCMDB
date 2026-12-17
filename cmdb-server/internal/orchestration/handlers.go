@@ -1220,6 +1220,18 @@ func executeScriptNode(ctx context.Context, nd map[string]interface{}, env map[s
 		return "", fmt.Errorf("script %s has no content", scriptID)
 	}
 
+	// 绑定了密码管理记录的入参在执行前解密注入，覆盖流程中填写的值。
+	if len(env) > 0 {
+		envAny := make(map[string]any, len(env))
+		for k, v := range env {
+			envAny[k] = v
+		}
+		envAny = handlers.ApplyPasswordBindings(ctx, scriptID, envAny)
+		for k, v := range envAny {
+			env[k] = fmt.Sprintf("%v", v)
+		}
+	}
+
 	// 三方依赖：将「脚本+依赖」写入同一目录执行
 	var depsRaw string
 	DB.QueryRow(`SELECT COALESCE(deps,'[]') FROM scripts WHERE id=$1`, scriptID).Scan(&depsRaw)

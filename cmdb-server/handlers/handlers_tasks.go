@@ -731,6 +731,7 @@ func RunTaskNow(w http.ResponseWriter, r *http.Request) {
 				if scriptContent == "" {
 					execErr = "script not found"
 				} else {
+					input = ApplyPasswordBindings(execCtx, task.ScriptID, input)
 					output, execErr = RunScriptByType(scriptType, scriptContent, input, ScriptDepFiles(execCtx, task.ScriptID))
 				}
 			} else if task.Type == "orchestration" {

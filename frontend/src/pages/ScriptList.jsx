@@ -112,7 +112,7 @@ const TYPE_TEMPLATES = {
     cmd: '@echo off\n',
 };
 
-function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, onChange}) {
+function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, onChange, passwords = null}) {
     const params = (() => { try { return JSON.parse(paramsJson || '[]'); } catch { return []; } })();
     const update = (newParams) => onChange(JSON.stringify(newParams));
     const add = () => update([...params, {id: '', name: '', default_value: '', required: false, secret: false}]);
@@ -121,6 +121,17 @@ function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, o
         const next = params.map((p, idx) => idx === i ? {...p, [field]: value} : p);
         update(next);
     };
+    const bindPassword = (i, passwordId) => {
+        const pwd = Array.isArray(passwords) ? passwords.find(x => x.id === passwordId) : null;
+        const next = params.map((p, idx) => idx === i ? {
+            ...p,
+            password_id: passwordId,
+            password_name: pwd?.name || '',
+            ...(passwordId ? {secret: true, default_value: ''} : {}),
+        } : p);
+        update(next);
+    };
+    const canBindPassword = Array.isArray(passwords);
     const borderColor = 'var(--border-2)';
     const surface = 'var(--surface)';
     const textColor = 'var(--text)';
@@ -130,7 +141,8 @@ function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, o
                 <i className={icon} style={{marginRight: 4}}/>{title}
             </label>
             {params.map((p, i) => (
-                <div key={i} style={{display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center'}}>
+                <div key={i} style={{marginBottom: canBindPassword ? 10 : 6}}>
+                <div style={{display: 'flex', gap: 6, marginBottom: canBindPassword ? 6 : 0, alignItems: 'center'}}>
                     <input value={p.id} onChange={e => set(i, 'id', e.target.value)}
                         placeholder={placeholderId}
                         style={{flex: 1, padding: '6px 10px', borderRadius: 6, border: `1px solid ${borderColor}`,
@@ -161,6 +173,28 @@ function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, o
                         style={{border: 'none', background: 'none', cursor: 'pointer', color: '#ef4444', fontSize: 16, padding: '4px 6px'}}>
                         <i className="bi bi-x-circle-fill"/>
                     </button>
+                </div>
+                {canBindPassword && (
+                    <div style={{display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 2}}>
+                        <span style={{fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap'}}>
+                            <i className="bi bi-key"/> 绑定密码
+                        </span>
+                        <select value={p.password_id || ''} onChange={e => bindPassword(i, e.target.value)}
+                            style={{flex: 1, maxWidth: 320, padding: '5px 8px', borderRadius: 6, border: `1px solid ${borderColor}`,
+                                background: surface, color: textColor, fontSize: 12}}>
+                            <option value="">不绑定密码（手动填写）</option>
+                            {passwords.map(pw => <option key={pw.id} value={pw.id}>{pw.name}</option>)}
+                            {p.password_id && !passwords.some(x => x.id === p.password_id) && (
+                                <option value={p.password_id}>{p.password_name || p.password_id}（已失效）</option>
+                            )}
+                        </select>
+                        {p.password_id && (
+                            <span style={{fontSize: 12, color: 'var(--text-3)'}}>
+                                <i className="bi bi-shield-lock"/> 执行时解密注入，无需保存明文
+                            </span>
+                        )}
+                    </div>
+                )}
                 </div>
             ))}
             <button type="button" onClick={add}
@@ -200,6 +234,8 @@ export default function ScriptList() {
     const [canAiGenerate, setCanAiGenerate] = useState(false);
     const [hiddenScripts, setHiddenScripts] = useState([]);
     const [hiddenLoading, setHiddenLoading] = useState(false);
+    // 密码管理列表（仅名称），供工具入参绑定加密密码；无权限时为空。
+    const [passwords, setPasswords] = useState([]);
     const [viewHidden, setViewHidden] = useState(false);
     // 批量导出 / 一键导入
     const [selectMode, setSelectMode] = useState(false);
@@ -251,6 +287,14 @@ export default function ScriptList() {
             setApiBase(getFlaskApiBase());
             setCmdbBase(getCmdbApiBase());
         });
+        (async () => {
+            try {
+                const data = await api.listPasswordEntries();
+                setPasswords(Array.isArray(data?.items) ? data.items : []);
+            } catch (_) {
+                setPasswords([]);
+            }
+        })();
     }, []);
 
     const loadScripts = useCallback(async (resetPage = true, silent = false) => {
@@ -1549,6 +1593,7 @@ export default function ScriptList() {
                             placeholderName="例如：主机地址"
                             paramsJson={formData.input_params}
                             onChange={(v) => setFormData({...formData, input_params: v})}
+                            passwords={passwords}
                         />
                         <ParamEditor
                             title="出参定义"

@@ -272,6 +272,7 @@ func ExecuteRemotely(ctx context.Context, hostID, taskType, workflowID, scriptID
 		if strings.TrimSpace(scriptContent) == "" {
 			return "", "script not found"
 		}
+		input = ApplyPasswordBindings(ctx, scriptID, input)
 		return executeScriptOnHost(ctx, host, scriptContent, scriptType, input, ScriptDepFiles(ctx, scriptID))
 	}
 	if taskType == "orchestration" {
@@ -576,6 +577,7 @@ func executeOrchWorkflowOnHost(ctx context.Context, host *hostCredential, workfl
 		for k, v := range resolvedEnv {
 			resolvedEnvAny[k] = v
 		}
+		resolvedEnvAny = ApplyPasswordBindings(ctx, scriptID, resolvedEnvAny)
 		result, scriptErr := executeScriptOnHost(ctx, host, scriptContent, scriptType, resolvedEnvAny, ScriptDepFiles(ctx, scriptID))
 		if scriptErr != "" {
 			nodeStates[currentID] = "error"

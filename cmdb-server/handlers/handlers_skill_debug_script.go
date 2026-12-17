@@ -135,6 +135,9 @@ func runDebugTask(ctx context.Context, cancel context.CancelFunc, taskID, script
 	defer DebugTasks.Unregister(debugKindLocal, taskID)
 	defer cancel()
 
+	// 绑定了密码管理记录的入参在执行前解密注入，覆盖用户填写值。
+	paramValues = ApplyPasswordBindings(ctx, scriptID, paramValues)
+
 	start := time.Now()
 
 	mainName := scriptdeps.MainScriptNameFor(scriptType)

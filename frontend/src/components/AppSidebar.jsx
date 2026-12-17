@@ -17,6 +17,7 @@ export const NAV_ITEMS = [
     {to: '/scripts', label: '工具库', icon: 'bi bi-terminal', moduleKey: 'scripts'},
     {to: '/tasks', label: '任务管理', icon: 'bi bi-alarm', end: true, moduleKey: 'tasks'},
     {to: '/hosts', label: '主机管理', icon: 'bi bi-laptop', moduleKey: 'hosts'},
+    {to: '/passwords', label: '密码管理', icon: 'bi bi-key', moduleKey: 'passwords'},
     {to: '/inspection', label: '巡检中心', icon: 'bi bi-shield-check', moduleKey: 'inspection'},
     {to: '/platform-config/ai-graph', label: '模型视图', icon: 'bi bi-boxes', moduleKey: 'ai-graph'},
     {to: '/tasks/history', label: '任务历史', icon: 'bi bi-files', moduleKey: 'task-history'},

@@ -83,6 +83,7 @@ var defaultModuleDefs = []ModuleDefinition{
 	{Key: "scripts", Name: "工具库", Icon: "bi bi-terminal", Path: "/scripts", Category: "main", Enabled: true, SortOrder: 9},
 	{Key: "tasks", Name: "任务管理", Icon: "bi bi-alarm", Path: "/tasks", Category: "main", Enabled: true, SortOrder: 10},
 	{Key: "hosts", Name: "主机管理", Icon: "bi bi-laptop", Path: "/hosts", Category: "main", Enabled: true, SortOrder: 11},
+	{Key: "passwords", Name: "密码管理", Icon: "bi bi-key", Path: "/passwords", Category: "main", Enabled: true, SortOrder: 12},
 	{Key: "inspection", Name: "巡检中心", Icon: "bi bi-shield-check", Path: "/inspection", Category: "main", Enabled: true, SortOrder: 14},
 	{Key: "ai-graph", Name: "模型视图", Icon: "bi bi-boxes", Path: "/platform-config/ai-graph", Category: "main", Enabled: true, SortOrder: 15},
 	{Key: "task-history", Name: "任务历史", Icon: "bi bi-files", Path: "/tasks/history", Category: "main", Enabled: true, SortOrder: 16},
@@ -127,6 +128,7 @@ var adminCoreModuleKeys = []string{
 	"idc",                   // 机房管理
 	"vc-management",         // VC管理
 	"scripts",               // 工具库
+	"passwords",             // 密码管理
 	"tasks",                 // 任务管理
 	"task-history",          // 任务历史
 	"permission-management", // 权限管理
@@ -138,7 +140,7 @@ var adminCoreModuleKeys = []string{
 // adminForcedModuleKeys 是未绑定模块组的管理员用户始终可见的模块（强制项）：
 // 即使"管理员默认访问项"收敛了可见范围，也必须保留"模块管理"入口，
 // 避免管理员保存后无法回到本页再添加其他模块而把自己锁在外面。
-var adminForcedModuleKeys = []string{"module-management"}
+var adminForcedModuleKeys = []string{"module-management", "passwords"}
 
 // ─── DDL ──────────────────────────────────────────────────────────────────────
 

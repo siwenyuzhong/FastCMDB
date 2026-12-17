@@ -33,6 +33,7 @@ import ToolOrchestration from './pages/ToolOrchestration';
 import IdcManagement from './pages/IdcManagement';
 import VcManagement from './pages/VcManagement';
 import InternalMessageManagement from './pages/InternalMessageManagement';
+import PasswordManagement from './pages/PasswordManagement';
 import FeedbackList from './pages/FeedbackList';
 import ModuleManagement from './pages/ModuleManagement';
 import NavManagement from './pages/NavManagement';
@@ -136,6 +137,10 @@ function AppRoutes() {
             <Route
                 path="/hosts"
                 element={isAuthenticated ? <HostList/> : <Navigate to="/login" replace/>}
+            />
+            <Route
+                path="/passwords"
+                element={isAuthenticated ? <PasswordManagement/> : <Navigate to="/login" replace/>}
             />
             <Route
                 path="/platform-config"

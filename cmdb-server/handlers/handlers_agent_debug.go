@@ -165,6 +165,9 @@ func dispatchAgentDebugTask(ctx context.Context, cancel context.CancelFunc, task
 	defer DebugTasks.Unregister(debugKindAgent, taskID)
 	defer cancel()
 
+	// 绑定了密码管理记录的入参在下发 Agent 前解密注入，覆盖用户填写值。
+	body.ParamValues = ApplyPasswordBindings(ctx, body.ScriptID, body.ParamValues)
+
 	var wg sync.WaitGroup
 	results := make([]AgentDebugHostResult, len(body.AgentIDs))
 	resultsMu := sync.Mutex{}

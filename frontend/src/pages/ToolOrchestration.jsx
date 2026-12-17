@@ -630,7 +630,7 @@ export default function ToolOrchestration() {
             let params = [];
             try { params = JSON.parse(script.input_params || '[]'); } catch {}
             for (const p of params) {
-                if (p.required && !n.data.env?.[p.id]?.trim()) {
+                if (p.required && !p.password_id && !n.data.env?.[p.id]?.trim()) {
                     missing.push({nodeId: n.id, nodeLabel: n.data.label || n.id, scriptName: script.name, paramId: p.id, paramName: p.name || p.id, currentValue: n.data.env?.[p.id] || ''});
                 }
             }
@@ -1398,6 +1398,12 @@ export default function ToolOrchestration() {
                                             <label>{p.name || p.id} {p.required && <span style={{color: '#ef4444'}}>*</span>}
                                                 {p.secret && <span style={{marginLeft:4,fontSize:11,color:'var(--text-3)'}}>(密文)</span>}
                                             </label>
+                                            {p.password_id ? (
+                                                <div style={{fontSize:12,color:'var(--text-3)',padding:'6px 0'}}>
+                                                    <i className="bi bi-shield-lock" style={{color:'#16a34a',marginRight:4}}/>
+                                                    已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
+                                                </div>
+                                            ) : (
                                             <div style={{display: 'flex', gap: 6, alignItems: 'center'}}>
                                                 <input type={p.secret ? 'password' : 'text'}
                                                        value={bindEnv[p.id] || ''}
@@ -1459,6 +1465,7 @@ export default function ToolOrchestration() {
                                                     )}
                                                 </span>
                                             </div>
+                                            )}
                                         </div>
                                     ));
                                 })()}

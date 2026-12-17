@@ -1301,6 +1301,11 @@ func initPostgres(cfg *PGConfig) error {
 		log.Printf("warn: init internal_messages table: %v", err)
 	}
 
+	// ---- Password Management Tables ----
+	if err := handlers.InitPasswordsTable(); err != nil {
+		log.Printf("warn: init password_entries table: %v", err)
+	}
+
 	// ---- Permission Tables ----
 	permTables := []string{
 		`CREATE TABLE IF NOT EXISTS permissions (
@@ -1768,6 +1773,9 @@ func executeTask(ctx context.Context, taskID, userID, taskType, workflowID, scri
 	if input == nil {
 		input = map[string]any{}
 	}
+	// 工具入参中绑定「密码管理」的参数在执行前统一解密注入，
+	// 覆盖客户端传入的值，确保任务执行链路始终使用加密存储的密码。
+	input = handlers.ApplyPasswordBindings(ctx, scriptID, input)
 
 	var execErr string
 
@@ -3361,6 +3369,9 @@ func main() {
 
 	// ========== Native Internal Message routes ==========
 	handlers.RegisterInternalMessageRoutes(api)
+
+	// ========== Native Password Management routes ==========
+	handlers.RegisterPasswordRoutes(api)
 
 	// ========== Native Feedback (意见反馈) routes ==========
 	handlers.RegisterFeedbackRoutes(api)

@@ -60,7 +60,7 @@ const getBindableModelFields = (model) => (Array.isArray(model?.fields) ? model.
     .filter(f => f && f.name && !MODEL_FIELD_EXCLUDED_TYPES.has(f.type) && !String(f.name).startsWith('_relation_'))
     .map(f => ({name: f.name, label: f.label || f.name}));
 
-function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, onChange, readOnly = false, models = null}) {
+function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, onChange, readOnly = false, models = null, passwords = null}) {
     const params = (() => { try { return JSON.parse(paramsJson || '[]'); } catch { return []; } })();
     const update = (newParams) => onChange(JSON.stringify(newParams));
     const add = () => update([...params, {id: '', name: '', default_value: '', required: false, secret: false}]);
@@ -69,6 +69,8 @@ function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, o
     const set = (i, field, value) => patch(i, {[field]: value});
     // 传入 models 数组时开启「模型数据源绑定」（仅入参使用）。
     const canBind = Array.isArray(models);
+    // 传入 passwords 数组时开启「密码管理绑定」（仅入参使用）。
+    const canBindPassword = Array.isArray(passwords);
     const borderColor = 'var(--border-2)';
     const surface = 'var(--surface)';
     const textColor = 'var(--text)';
@@ -217,6 +219,45 @@ function ParamEditor({title, icon, placeholderId, placeholderName, paramsJson, o
                                 )}
                             </div>
                         )
+                    )}
+                    {canBindPassword && (
+                        <div className="param-binding-row" style={{flexWrap: 'wrap', gap: 8}}>
+                            <div className="param-binding-item">
+                                <span className="param-binding-label">
+                                    <i className="bi bi-key"/>密码管理
+                                </span>
+                                {readOnly ? (
+                                    <span className="param-binding-summary">
+                                        {p.password_id
+                                            ? <>已绑定：<strong style={{color: 'var(--text-2)'}}>{p.password_name || p.password_id}</strong></>
+                                            : '未绑定'}
+                                    </span>
+                                ) : (
+                                    <select className="param-binding-select" value={p.password_id || ''}
+                                        onChange={e => {
+                                            const pid = e.target.value;
+                                            const pwd = passwords.find(x => x.id === pid);
+                                            patch(i, {
+                                                password_id: pid,
+                                                password_name: pwd?.name || '',
+                                                ...(pid ? {secret: true, default_value: ''} : {}),
+                                            });
+                                        }}>
+                                        <option value="">不绑定密码（手动填写）</option>
+                                        {passwords.map(pw => <option key={pw.id} value={pw.id}>{pw.name}</option>)}
+                                        {p.password_id && !passwords.some(x => x.id === p.password_id) && (
+                                            <option value={p.password_id}>{p.password_name || p.password_id}（已失效）</option>
+                                        )}
+                                    </select>
+                                )}
+                            </div>
+                            {p.password_id && (
+                                <span className="param-binding-hint">
+                                    <i className="bi bi-shield-lock"/>
+                                    执行时由服务端解密注入，无需也不会保存明文；调试时不需填写该参数
+                                </span>
+                            )}
+                        </div>
                     )}
                 </div>
                 );
@@ -403,6 +444,8 @@ export default function ScriptDetail() {
     const [allCategories, setAllCategories] = useState([]);
     // 入参可绑定的模型数据源：模型定义列表（含字段），供参数定义页选择模型与显示字段。
     const [dataModels, setDataModels] = useState([]);
+    // 密码管理列表（仅名称），供入参绑定加密密码；无权限时为空，不影响其它功能。
+    const [passwords, setPasswords] = useState([]);
     const [formData, setFormData] = useState({
         name: '',
         type: 'python',
@@ -461,6 +504,18 @@ export default function ScriptDetail() {
                 setDataModels(Array.isArray(list) ? list : []);
             } catch (_) {
                 setDataModels([]);
+            }
+        })();
+    }, []);
+
+    // 加载密码管理列表（仅名称），用于入参绑定；失败不阻塞页面。
+    useEffect(() => {
+        (async () => {
+            try {
+                const data = await api.listPasswordEntries();
+                setPasswords(Array.isArray(data?.items) ? data.items : []);
+            } catch (_) {
+                setPasswords([]);
             }
         })();
     }, []);
@@ -927,7 +982,8 @@ export default function ScriptDetail() {
                                         paramsJson={formData.input_params}
                                         onChange={v => setFormData({...formData, input_params: v})}
                                         readOnly={isSystemScript}
-                                        models={dataModels} />
+                                        models={dataModels}
+                                        passwords={passwords} />
                                     <ParamEditor title="出参定义" icon="bi bi-box-arrow-right"
                                         placeholderId="例如：result" placeholderName="例如：执行结果"
                                         paramsJson={formData.output_params}

@@ -459,13 +459,15 @@ func runAssetFind(w http.ResponseWriter, r *http.Request) {
 				scriptStepStatus = "failed"
 				overallStatus = "failed"
 			} else if dsConfig.DiscoveryMethod == "agent" && len(dsConfig.AgentIDs) > 0 {
-				scriptStepMsg, scriptStepStatus, hostResults, output = executeOnAgents(authToken, cmdbBase, scriptType, scriptContent, dsConfig.AgentIDs, dsConfig.ParamVals)
+				paramVals := resolveAssetParams(context.Background(), dsConfig.ScriptID, dsConfig.ParamVals)
+				scriptStepMsg, scriptStepStatus, hostResults, output = executeOnAgents(authToken, cmdbBase, scriptType, scriptContent, dsConfig.AgentIDs, paramVals)
 				if scriptStepStatus == "failed" {
 					overallStatus = "failed"
 				}
 			} else if dsConfig.DiscoveryMethod == "remote" && len(dsConfig.HostIDs) > 0 {
 				flaskBase := getFlaskBase()
-				result, err := executeScriptRemotely(flaskBase, authToken, scriptType, scriptContent, dsConfig.HostIDs, dsConfig.ParamVals)
+				paramVals := resolveAssetParams(context.Background(), dsConfig.ScriptID, dsConfig.ParamVals)
+				result, err := executeScriptRemotely(flaskBase, authToken, scriptType, scriptContent, dsConfig.HostIDs, paramVals)
 				if err != nil {
 					scriptStepMsg = fmt.Sprintf("远程执行失败: %v", err)
 					scriptStepStatus = "failed"
@@ -498,7 +500,8 @@ func runAssetFind(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			} else {
-				stdout, stderr, returnCode := executeScriptContent(scriptType, scriptContent, execfg.AssetDiscovery(), dsConfig.ParamVals)
+				paramVals := resolveAssetParams(context.Background(), dsConfig.ScriptID, dsConfig.ParamVals)
+				stdout, stderr, returnCode := executeScriptContent(scriptType, scriptContent, execfg.AssetDiscovery(), paramVals)
 				output = stdout
 				if returnCode != 0 {
 					msg := fmt.Sprintf("返回码: %d", returnCode)
@@ -931,6 +934,20 @@ func ensureModelFromSchema(modelDef map[string]any, userID string) error {
 	return nil
 }
 
+// resolveAssetParams 在执行工具脚本前解析「密码管理」绑定，返回注入解密值后的参数表。
+func resolveAssetParams(ctx context.Context, scriptID string, params map[string]string) map[string]string {
+	anyMap := make(map[string]any, len(params))
+	for k, v := range params {
+		anyMap[k] = v
+	}
+	anyMap = handlers.ApplyPasswordBindings(ctx, scriptID, anyMap)
+	out := make(map[string]string, len(anyMap))
+	for k, v := range anyMap {
+		out[k] = fmt.Sprintf("%v", v)
+	}
+	return out
+}
+
 func executeScriptContent(scriptType, content string, timeout time.Duration, envVars map[string]string) (string, string, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -1138,7 +1155,8 @@ func runAssetFindScheduled(a AssetFind) {
 				scriptStepStatus = "failed"
 				overallStatus = "failed"
 			} else {
-				result, execErr := executeScriptRemotely(flaskBase, token, scriptType, scriptContent, dsConfig.HostIDs, dsConfig.ParamVals)
+				paramVals := resolveAssetParams(context.Background(), dsConfig.ScriptID, dsConfig.ParamVals)
+				result, execErr := executeScriptRemotely(flaskBase, token, scriptType, scriptContent, dsConfig.HostIDs, paramVals)
 				if execErr != nil {
 					scriptStepMsg = fmt.Sprintf("远程执行失败: %v", execErr)
 					scriptStepStatus = "failed"
@@ -1172,7 +1190,8 @@ func runAssetFindScheduled(a AssetFind) {
 				}
 			}
 		} else {
-			stdout, stderr, returnCode := executeScriptContent(scriptType, scriptContent, execfg.AssetDiscovery(), dsConfig.ParamVals)
+			paramVals := resolveAssetParams(context.Background(), dsConfig.ScriptID, dsConfig.ParamVals)
+			stdout, stderr, returnCode := executeScriptContent(scriptType, scriptContent, execfg.AssetDiscovery(), paramVals)
 			output = stdout
 			if returnCode != 0 {
 				msg := fmt.Sprintf("返回码: %d", returnCode)

@@ -813,6 +813,12 @@ export default function RemoteDebugDrawer({script, onClose, width = 720}) {
                                         <div key={p.id} className="form-group" style={{marginBottom: 10}}>
                                             <label style={{fontSize: 12}}>
                                                 {p.name || p.id}{p.required ? <span style={{color: '#ef4444', marginLeft: 4}}>·(必填)</span> : null}
+                                                {p.password_id && (
+                                                    <span style={{fontSize: 10, padding: '1px 6px', borderRadius: 8, marginLeft: 6,
+                                                        background: 'rgba(34,197,94,0.16)', color: '#16a34a', fontWeight: 500}}>
+                                                        <i className="bi bi-key" style={{marginRight: 3}}/>密码管理
+                                                    </span>
+                                                )}
                                                 {p.model_definition_id && p.display_field && (
                                                     <span style={{fontSize: 10, padding: '1px 6px', borderRadius: 8, marginLeft: 6,
                                                         background: 'rgba(148,163,184,0.22)', color: 'var(--text-2)', fontWeight: 500}}>
@@ -820,7 +826,19 @@ export default function RemoteDebugDrawer({script, onClose, width = 720}) {
                                                     </span>
                                                 )}
                                             </label>
-                                            {p.model_definition_id && p.display_field ? (
+                                            {p.password_id ? (
+                                                <div style={{
+                                                    display: 'flex', alignItems: 'center', gap: 8,
+                                                    width: '100%', padding: '7px 10px', borderRadius: 6,
+                                                    border: '1px solid var(--border-2)', background: 'var(--surface-2)',
+                                                    color: 'var(--text-3)', fontSize: 13, boxSizing: 'border-box', minHeight: 34,
+                                                }}>
+                                                    <i className="bi bi-shield-lock" style={{fontSize: 12, color: '#16a34a', flexShrink: 0}}/>
+                                                    <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                                                        已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
+                                                    </span>
+                                                </div>
+                                            ) : p.model_definition_id && p.display_field ? (
                                                 <>
                                                     <div style={{
                                                         display: 'flex', alignItems: 'center', gap: 8,

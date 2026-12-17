@@ -572,6 +572,8 @@ export default function TaskList() {
                         default_value: p.default_value || '',
                         required: !!p.required,
                         secret: !!p.secret,
+                        password_id: p.password_id || '',
+                        password_name: p.password_name || '',
                         source: 'script',
                         nodeLabel,
                         scriptName: script.name,
@@ -1578,15 +1580,22 @@ export default function TaskList() {
                                                         {p.required ? <span
                                                             style={{color: '#ef4444', marginLeft: 2}}>*</span> : null}
                                                     </label>
-                                                    <input
-                                                        type={p.secret ? "password" : "text"}
-                                                        value={paramValues[p.id] || ''}
-                                                        onChange={e => setParamValues(prev => ({
-                                                            ...prev,
-                                                            [p.id]: e.target.value
-                                                        }))}
-                                                        placeholder={`请输入${p.name || p.id}`}
-                                                    />
+                                                    {p.password_id ? (
+                                                        <div style={{fontSize: 12, color: 'var(--text-3)', padding: '6px 0'}}>
+                                                            <i className="bi bi-shield-lock" style={{color: '#16a34a', marginRight: 4}}/>
+                                                            已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
+                                                        </div>
+                                                    ) : (
+                                                        <input
+                                                            type={p.secret ? "password" : "text"}
+                                                            value={paramValues[p.id] || ''}
+                                                            onChange={e => setParamValues(prev => ({
+                                                                ...prev,
+                                                                [p.id]: e.target.value
+                                                            }))}
+                                                            placeholder={`请输入${p.name || p.id}`}
+                                                        />
+                                                    )}
                                                 </div>
                                             ))}
                                             {scriptParams.length > 3 && (
@@ -1601,15 +1610,22 @@ export default function TaskList() {
                                                                     marginLeft: 2
                                                                 }}>*</span> : null}
                                                             </label>
-                                                            <input
-                                                                type={p.secret ? "password" : "text"}
-                                                                value={paramValues[p.id] || ''}
-                                                                onChange={e => setParamValues(prev => ({
-                                                                    ...prev,
-                                                                    [p.id]: e.target.value
-                                                                }))}
-                                                                placeholder={`请输入${p.name || p.id}`}
-                                                            />
+                                                            {p.password_id ? (
+                                                                <div style={{fontSize: 12, color: 'var(--text-3)', padding: '6px 0'}}>
+                                                                    <i className="bi bi-shield-lock" style={{color: '#16a34a', marginRight: 4}}/>
+                                                                    已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
+                                                                </div>
+                                                            ) : (
+                                                                <input
+                                                                    type={p.secret ? "password" : "text"}
+                                                                    value={paramValues[p.id] || ''}
+                                                                    onChange={e => setParamValues(prev => ({
+                                                                        ...prev,
+                                                                        [p.id]: e.target.value
+                                                                    }))}
+                                                                    placeholder={`请输入${p.name || p.id}`}
+                                                                />
+                                                            )}
                                                         </div>
                                                     ))}
                                                     <button
@@ -1693,15 +1709,22 @@ export default function TaskList() {
                                                                             color: 'var(--text-3)'
                                                                         }}>(密文)</span> : null}
                                                                     </label>
-                                                                    <input
-                                                                        type={p.secret ? 'password' : p.type === 'number' ? 'number' : 'text'}
-                                                                        value={paramValues[p.id] || ''}
-                                                                        onChange={e => setParamValues(prev => ({
-                                                                            ...prev,
-                                                                            [p.id]: e.target.value
-                                                                        }))}
-                                                                        placeholder={`请输入${p.name || p.id}`}
-                                                                    />
+                                                                    {p.password_id ? (
+                                                                        <div style={{fontSize: 12, color: 'var(--text-3)', padding: '6px 0'}}>
+                                                                            <i className="bi bi-shield-lock" style={{color: '#16a34a', marginRight: 4}}/>
+                                                                            已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
+                                                                        </div>
+                                                                    ) : (
+                                                                        <input
+                                                                            type={p.secret ? 'password' : p.type === 'number' ? 'number' : 'text'}
+                                                                            value={paramValues[p.id] || ''}
+                                                                            onChange={e => setParamValues(prev => ({
+                                                                                ...prev,
+                                                                                [p.id]: e.target.value
+                                                                            }))}
+                                                                            placeholder={`请输入${p.name || p.id}`}
+                                                                        />
+                                                                    )}
                                                                 </div>
                                                             ))}
                                                         </div>
