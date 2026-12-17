@@ -110,7 +110,6 @@ ARK:                              # 方舟(ARK)三方登录对接
 ### 文档
 
 - 在线 API 文档：启动后端后访问 `/swagger/index.html`，或平台内「API文档」页面
-- [FastCMDB-CMDB同步手册](FastCMDB-CMDB同步手册.docx)：与既有 CMDB 的模型与数据同步流程
 - 平台内「文档管理 / 产品文档」：使用手册与运维文档在线查阅
 
 ### 许可
