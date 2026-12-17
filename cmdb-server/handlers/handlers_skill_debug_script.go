@@ -229,7 +229,7 @@ func runDebugTask(ctx context.Context, cancel context.CancelFunc, taskID, script
 	runErr := cmd.Run()
 
 	if errors.Is(ctx.Err(), context.Canceled) {
-		updateDebugCancelled(taskID, stdout.String())
+		updateDebugCancelled(taskID, RedactPasswordPlaintexts(stdout.String()))
 		return
 	}
 	if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
@@ -239,7 +239,7 @@ func runDebugTask(ctx context.Context, cancel context.CancelFunc, taskID, script
 
 	status, returnCode := debugExitCode(cmd, runErr)
 
-	updateDebugTaskDB(taskID, status, stdout.String(), stderr.String(), returnCode)
+	updateDebugTaskDB(taskID, status, RedactPasswordPlaintexts(stdout.String()), RedactPasswordPlaintexts(stderr.String()), returnCode)
 
 	if pyEnvInfo != "" {
 		log.Printf("调试结束 | 任务ID: %s | 脚本: %s | 状态: %s | 耗时: %v | Python环境: %s",
@@ -370,8 +370,8 @@ func GetDebugScriptResult(w http.ResponseWriter, r *http.Request) {
 		"finished_at":  finishedAt.String,
 		"input_params": inputParams,
 		"done":         status != "running",
-		"output":       output.String,
-		"error":        errText.String,
+		"output":       RedactPasswordPlaintexts(output.String),
+		"error":        RedactPasswordPlaintexts(errText.String),
 		"return_code":  returnCode.Int64,
 	}
 	writeJSON(w, 200, resp)
@@ -515,7 +515,8 @@ func DebugScriptHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		tasks = append(tasks, map[string]interface{}{
 			"id": id, "script_name": name, "script_type": stype, "status": status,
-			"input_params": inputParams, "output": output, "error": errText,
+			"input_params": inputParams, "output": RedactPasswordPlaintexts(output),
+			"error":       RedactPasswordPlaintexts(errText),
 			"return_code": returnCode.Int64,
 			"started_at":  startedAt, "finished_at": finishedAt.String,
 		})

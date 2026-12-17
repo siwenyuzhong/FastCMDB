@@ -13,7 +13,10 @@ function authHeaders() {
     return token ? {Authorization: `Bearer ${token}`} : {};
 }
 
-const EMPTY_FORM = {name: '', value: '', description: ''};
+const EMPTY_FORM = {name: '', value: '', category: '', description: ''};
+
+const CATEGORY_MAX_LENGTH = 32;
+const CATEGORY_ACTIVE_COLOR = '#1e3a8a';
 
 export default function PasswordManagement() {
     const {theme, toggleTheme} = useTheme();
@@ -27,6 +30,12 @@ export default function PasswordManagement() {
     const [canUpdate, setCanUpdate] = useState(false);
     const [canDelete, setCanDelete] = useState(false);
     const [keyword, setKeyword] = useState('');
+    const [activeCategory, setActiveCategory] = useState('');
+    const [listPage, setListPage] = useState(1);
+    const [listPageSize, setListPageSize] = useState(() => {
+        const saved = parseInt(localStorage.getItem('passwordPageSize'), 10);
+        return [10, 20, 50, 100].includes(saved) ? saved : 10;
+    });
     const [modalOpen, setModalOpen] = useState(false);
     const [editing, setEditing] = useState(null);
     const [form, setForm] = useState(EMPTY_FORM);
@@ -67,14 +76,48 @@ export default function PasswordManagement() {
         });
     }, []);
 
+    const categories = useMemo(() => {
+        const set = new Set();
+        items.forEach(p => {
+            const c = (p.category || '').trim();
+            if (c) set.add(c);
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    }, [items]);
+
+    const categoryChips = useMemo(() => {
+        const chips = [{key: '', label: '全部'}];
+        categories.forEach(c => chips.push({key: c, label: c}));
+        if (items.some(p => !(p.category || '').trim())) {
+            chips.push({key: '__uncategorized__', label: '未分类'});
+        }
+        return chips;
+    }, [categories, items]);
+
     const filtered = useMemo(() => {
         const kw = keyword.trim().toLowerCase();
-        if (!kw) return items;
-        return items.filter(p =>
-            (p.name || '').toLowerCase().includes(kw) ||
-            (p.description || '').toLowerCase().includes(kw)
-        );
-    }, [items, keyword]);
+        return items.filter(p => {
+            if (activeCategory) {
+                if (activeCategory === '__uncategorized__') {
+                    if ((p.category || '').trim()) return false;
+                } else if ((p.category || '').trim() !== activeCategory) {
+                    return false;
+                }
+            }
+            if (!kw) return true;
+            return (p.name || '').toLowerCase().includes(kw) ||
+                (p.description || '').toLowerCase().includes(kw) ||
+                (p.category || '').toLowerCase().includes(kw);
+        });
+    }, [items, keyword, activeCategory]);
+
+    const listTotalPages = Math.max(1, Math.ceil(filtered.length / listPageSize));
+    const safeListPage = Math.min(listPage, listTotalPages);
+    const pagedItems = filtered.slice((safeListPage - 1) * listPageSize, safeListPage * listPageSize);
+
+    useEffect(() => {
+        setListPage(1);
+    }, [keyword, activeCategory, listPageSize]);
 
     const openCreate = () => {
         setEditing(null);
@@ -85,7 +128,12 @@ export default function PasswordManagement() {
 
     const openEdit = (item) => {
         setEditing(item);
-        setForm({name: item.name || '', value: '', description: item.description || ''});
+        setForm({
+            name: item.name || '',
+            value: '',
+            category: item.category || '',
+            description: item.description || '',
+        });
         setShowValue(false);
         setModalOpen(true);
     };
@@ -110,13 +158,22 @@ export default function PasswordManagement() {
             toast.error?.('请填写密码内容');
             return;
         }
+        if (Array.from(form.category.trim()).length > CATEGORY_MAX_LENGTH) {
+            toast.error?.(`分类名称不能超过 ${CATEGORY_MAX_LENGTH} 个字符`);
+            return;
+        }
         setSubmitting(true);
         try {
             if (isCreate) {
-                await api.createPasswordEntry({name, value: form.value, description: form.description});
+                await api.createPasswordEntry({
+                    name,
+                    value: form.value,
+                    category: form.category.trim(),
+                    description: form.description,
+                });
                 toast.success?.('密码已加密保存');
             } else {
-                const payload = {name, description: form.description};
+                const payload = {name, category: form.category.trim(), description: form.description};
                 if (form.value) payload.value = form.value;
                 await api.updatePasswordEntry(editing.id, payload);
                 toast.success?.('密码已更新');
@@ -203,7 +260,7 @@ export default function PasswordManagement() {
                     <div className="idc-page">
                         <div className="idc-header">
                             <div className="idc-header-left">
-                                <h1><i className="bi bi-key"/> 密码管理</h1>
+                                <h1>密码管理</h1>
                             </div>
                             <div className="idc-header-right">
                                 <input
@@ -228,7 +285,49 @@ export default function PasswordManagement() {
                             </div>
                         </div>
 
-                        <div style={{marginTop: 4, maxHeight: 'calc(100vh - 120px)', overflowY: 'auto', padding: 16}}>
+                        {(categories.length > 0 || items.some(p => !(p.category || '').trim())) && (
+                            <div style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 20,
+                                flexWrap: 'wrap',
+                                padding: '0 16px',
+                                marginTop: 4,
+                                borderBottom: '1px solid var(--border-2)',
+                            }}>
+                                {categoryChips.map(chip => {
+                                    const active = activeCategory === chip.key;
+                                    return (
+                                        <button key={chip.key || 'all'} type="button"
+                                                onClick={() => setActiveCategory(chip.key)}
+                                                style={{
+                                                    cursor: 'pointer',
+                                                    padding: '6px 2px',
+                                                    marginBottom: -1,
+                                                    background: 'transparent',
+                                                    border: 'none',
+                                                    borderBottom: `2px solid ${active ? CATEGORY_ACTIVE_COLOR : 'transparent'}`,
+                                                    fontSize: 13,
+                                                    lineHeight: 1.4,
+                                                    color: 'var(--text-2)',
+                                                    fontWeight: active ? 600 : 400,
+                                                }}>
+                                            {chip.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        <div style={{
+                            marginTop: 4,
+                            flex: 1,
+                            minHeight: 0,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            maxHeight: 'calc(100vh - 120px)',
+                            padding: 16,
+                        }}>
                             {loading ? (
                                 <div style={{textAlign: 'center', padding: 40, color: 'var(--text-3)'}}>
                                     <i className="bi bi-arrow-repeat spin"/> 加载中...
@@ -237,11 +336,19 @@ export default function PasswordManagement() {
                                 <div className="empty-state">
                                     <div className="empty-icon"><i className="bi bi-shield-lock"/></div>
                                     <h3>{items.length === 0 ? '暂无密码' : '没有匹配的密码'}</h3>
-                                    <p>{items.length === 0 ? '点击右上角「新建密码」录入第一条密码' : '换个关键词试试'}</p>
+                                    <p>{items.length === 0 ? '点击右上角「新建密码」录入第一条密码' : '换个关键词或分类试试'}</p>
                                 </div>
                             ) : (
-                                <div style={{display: 'flex', flexDirection: 'column', gap: 10}}>
-                                    {filtered.map(item => (
+                                <>
+                                    <div style={{
+                                        flex: 1,
+                                        minHeight: 0,
+                                        overflowY: 'auto',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 10,
+                                    }}>
+                                        {pagedItems.map(item => (
                                         <div key={item.id} style={{
                                             border: '1px solid var(--border-2)',
                                             borderRadius: 10,
@@ -254,9 +361,9 @@ export default function PasswordManagement() {
                                             <div style={{
                                                 width: 38,
                                                 height: 38,
+                                                background: 'rgba(239,68,68,0.1)',
                                                 borderRadius: 10,
-                                                background: 'rgba(99,102,241,0.1)',
-                                                color: '#6366f1',
+                                                color: '#ef4444',
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 justifyContent: 'center',
@@ -266,8 +373,27 @@ export default function PasswordManagement() {
                                                 <i className="bi bi-key-fill"/>
                                             </div>
                                             <div style={{flex: 1, minWidth: 180}}>
-                                                <div style={{fontWeight: 600, fontSize: 15, color: 'var(--text)'}}>
-                                                    {item.name}
+                                                <div style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: 8,
+                                                    flexWrap: 'wrap',
+                                                }}>
+                                                    <span style={{fontWeight: 600, fontSize: 15, color: 'var(--text)'}}>
+                                                        {item.name}
+                                                    </span>
+                                                    {item.category && (
+                                                        <span style={{
+                                                            fontSize: 11,
+                                                            padding: '1px 8px',
+                                                            borderRadius: 999,
+                                                            border: '1px solid var(--border-2)',
+                                                            color: 'var(--text-2)',
+                                                            background: 'var(--surface-2)',
+                                                        }}>
+                                                            {item.category}
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <div style={{fontSize: 12, color: 'var(--text-3)', marginTop: 2}}>
                                                     {item.description || '无描述'}
@@ -302,7 +428,32 @@ export default function PasswordManagement() {
                                             </div>
                                         </div>
                                     ))}
-                                </div>
+                                    </div>
+                                    <div className="pagination" style={{marginTop: 8, padding: '8px 0 0'}}>
+                                        <span className="pagination-info">第 {safeListPage}/{listTotalPages} 页，共 {filtered.length} 条</span>
+                                        <select className="pagination-size-select" value={listPageSize}
+                                                onChange={e => {
+                                                    const size = Number(e.target.value);
+                                                    setListPageSize(size);
+                                                    setListPage(1);
+                                                    localStorage.setItem('passwordPageSize', String(size));
+                                                }}>
+                                            <option value="10">10 条</option>
+                                            <option value="20">20 条</option>
+                                            <option value="50">50 条</option>
+                                            <option value="100">100 条</option>
+                                        </select>
+                                        <div>
+                                            <button className="btn-sm" disabled={safeListPage <= 1}
+                                                    onClick={() => setListPage(p => Math.max(1, p - 1))}>上一页
+                                            </button>
+                                            <button className="btn-sm" style={{marginLeft: 8}}
+                                                    disabled={safeListPage >= listTotalPages}
+                                                    onClick={() => setListPage(p => Math.min(listTotalPages, p + 1))}>下一页
+                                            </button>
+                                        </div>
+                                    </div>
+                                </>
                             )}
                         </div>
                     </div>
@@ -347,6 +498,16 @@ export default function PasswordManagement() {
                                 <div style={{fontSize: 12, color: 'var(--text-3)', marginTop: 6, lineHeight: 1.5}}>
                                     <i className="bi bi-info-circle"/> 密码使用 AES-256-GCM 加密存储，保存后页面不再展示原文；工具入参绑定后由服务端在执行时解密注入。
                                 </div>
+                            </div>
+                            <div className="idc-form-group">
+                                <label>分类</label>
+                                <input type="text" value={form.category} list="password-category-options"
+                                       maxLength={CATEGORY_MAX_LENGTH}
+                                       onChange={e => setForm(prev => ({...prev, category: e.target.value}))}
+                                       placeholder={`可选，最多 ${CATEGORY_MAX_LENGTH} 个字，例如：数据库 / 应用系统`}/>
+                                <datalist id="password-category-options">
+                                    {categories.map(c => <option key={c} value={c}/>)}
+                                </datalist>
                             </div>
                             <div className="idc-form-group">
                                 <label>描述</label>

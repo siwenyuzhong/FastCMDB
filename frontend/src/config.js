@@ -74,6 +74,16 @@ export function getCmdbApiBase() {
     }
 }
 
+// 品牌图片地址解析：上传接口返回的是 /api/brand-images/files/xxx，
+// 跨域部署时相对路径会指向前端域名，需要补上后端入口；本地路径 ./config/imgs 转绝对路径。
+export function resolveBrandImageUrl(raw) {
+    const v = String(raw || '').trim();
+    if (!v) return '';
+    if (/^(https?:)?\/\//i.test(v) || v.startsWith('data:') || v.startsWith('blob:')) return v;
+    if (v.startsWith('/api/')) return trimSlash(getCmdbApiBase()) + v;
+    return v.replace(/^\.\//, '/');
+}
+
 // 以下服务已统一并入 cmdb-server，全部复用同一个入口，不再各自保留配置项
 export function getFlaskApiBase() {
     return getCmdbApiBase();
@@ -157,8 +167,7 @@ export function getBrandLogo() {
     const raw = String(getLoginPageBranding()?.brand_badge || '').trim();
     if (!raw) return null;
     if (/\.(png|jpe?g|gif|svg|ico|webp|bmp)$/i.test(raw)) {
-        // local_config.yaml 里写的是 ./config/imgs/xxx，浏览器需要用绝对路径
-        return {type: 'image', value: raw.replace(/^\.\//, '/')};
+        return {type: 'image', value: resolveBrandImageUrl(raw)};
     }
     return {type: 'text', value: raw};
 }

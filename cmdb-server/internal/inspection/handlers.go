@@ -455,6 +455,7 @@ func getTask(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error(), 500)
 			return
 		}
+		redactInspectionResult(&res)
 		res.CreatedAt = ca.Format("2006-01-02 15:04:05")
 		results = append(results, res)
 	}
@@ -572,7 +573,7 @@ func runTask(w http.ResponseWriter, r *http.Request) {
 		for _, res := range results {
 			_, err := db.Exec(
 				`INSERT INTO inspection_results (id, task_id, run_id, target, status, output, error_msg, executed_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				res.ID, res.TaskID, res.RunID, res.Target, res.Status, res.Output, res.ErrorMsg, res.ExecutedBy,
+				res.ID, res.TaskID, res.RunID, res.Target, res.Status, handlers.RedactPasswordPlaintexts(res.Output), handlers.RedactPasswordPlaintexts(res.ErrorMsg), res.ExecutedBy,
 			)
 			if err != nil {
 				log.Printf("[Inspection] save result: %v", err)
@@ -629,6 +630,7 @@ func listResults(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error(), 500)
 			return
 		}
+		redactInspectionResult(&res)
 		res.CreatedAt = ca.Format("2006-01-02 15:04:05")
 		items = append(items, res)
 	}
@@ -660,6 +662,8 @@ func analyzeResult(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), 500)
 		return
 	}
+
+	redactInspectionResult(&res)
 
 	if res.AiAnalysis != "" {
 		jsonResult(w, map[string]string{"analysis": res.AiAnalysis})
@@ -806,6 +810,8 @@ func suggestFix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	redactInspectionResult(&res)
+
 	if res.AiSuggestion != "" {
 		jsonResult(w, map[string]string{"suggestion": res.AiSuggestion})
 		return
@@ -818,6 +824,7 @@ func suggestFix(w http.ResponseWriter, r *http.Request) {
 	if res.ErrorMsg != "" {
 		input += "错误信息:\n" + res.ErrorMsg + "\n"
 	}
+
 	if res.AiAnalysis != "" {
 		input += "AI分析结果:\n" + res.AiAnalysis + "\n"
 	}
@@ -834,4 +841,10 @@ func suggestFix(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jsonResult(w, map[string]string{"suggestion": suggestion})
+}
+
+// redactInspectionResult 对巡检结果做读取期脱敏：历史数据里可能已存在脚本回显的明文。
+func redactInspectionResult(r *InspectionResult) {
+	r.Output = handlers.RedactPasswordPlaintexts(r.Output)
+	r.ErrorMsg = handlers.RedactPasswordPlaintexts(r.ErrorMsg)
 }

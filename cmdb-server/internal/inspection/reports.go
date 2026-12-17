@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+
+	"cmdb-server/handlers"
 )
 
 var reBold = regexp.MustCompile(`\*\*(.+?)\*\*`)
@@ -1103,6 +1105,8 @@ func RenderTaskReport(taskID string, templateID string, content string) (string,
 				if err := rows.Scan(&target, &status, &output, &errorMsg, &executedBy, &aiAnalysis, &aiSuggestion, &ca); err != nil {
 					continue
 				}
+				output = handlers.RedactPasswordPlaintexts(output)
+				errorMsg = handlers.RedactPasswordPlaintexts(errorMsg)
 				if status == "success" || status == "completed" {
 					resultPass++
 				} else {

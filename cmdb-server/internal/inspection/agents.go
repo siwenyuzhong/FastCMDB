@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
 
+	"cmdb-server/handlers"
 	"cmdb-server/internal/agentnet"
 	"cmdb-server/internal/execfg"
 	"cmdb-server/internal/sshx"
@@ -407,6 +408,11 @@ func RunInspection(task InspectionTask, runID string, executedBy string) []Inspe
 
 	var taskCfg TaskConfig
 	json.Unmarshal([]byte(task.Config), &taskCfg)
+
+	// 工具库参数绑定密码管理时，配置里只保存占位符；真正执行前在此解密替换。
+	for i := range taskCfg.Checks {
+		taskCfg.Checks[i].Command = handlers.ResolvePasswordTokens(taskCfg.Checks[i].Command)
+	}
 
 	if taskCfg.ToolType != "" {
 		return runScriptTask(task, runID, executedBy, targets, taskCfg)

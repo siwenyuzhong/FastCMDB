@@ -256,6 +256,9 @@ func (s *Scheduler) poll(ctx context.Context) {
 	s.pollMu.Lock()
 	defer s.pollMu.Unlock()
 
+	// 回收死实例遗留的 running 锁，避免进程重启导致任务永久卡在 running。
+	s.reclaimStaleLocks(ctx)
+
 	// 只取「当前还能放得下」的条数：原写法固定取 50 条，槽位满时拿到的那批任务
 	// 直接从函数返回、既不下发也不重排，只能等下一轮重扫，同一分钟内全部积压。
 	free := cap(s.sem) - len(s.sem)
@@ -621,7 +624,7 @@ func (s *Scheduler) processTask(ctx context.Context, task TaskRow) {
 				// one-shot task: stop scheduling after retries exhausted
 				_, _ = s.cfg.DB.ExecContext(ctx, `
 					UPDATE scheduled_tasks
-					SET status = 'failed', retry_count = $1,
+					SET status = 'failed', retry_count = $1, last_status = 'failed',
 					    locked_by = '', locked_at = NULL, lock_expires_at = NULL
 					WHERE id = $2
 				`, newRetryCount, task.ID)
@@ -630,7 +633,7 @@ func (s *Scheduler) processTask(ctx context.Context, task TaskRow) {
 				// recurring cron task: keep schedule, retry fresh at next cron slot
 				_, _ = s.cfg.DB.ExecContext(ctx, `
 					UPDATE scheduled_tasks
-					SET status = 'failed', retry_count = 0, next_run_at = $1,
+					SET status = 'failed', retry_count = 0, next_run_at = $1, last_status = 'failed',
 					    locked_by = '', locked_at = NULL, lock_expires_at = NULL
 					WHERE id = $2
 				`, nextRun, task.ID)
@@ -644,7 +647,7 @@ func (s *Scheduler) processTask(ctx context.Context, task TaskRow) {
 			_, _ = s.cfg.DB.ExecContext(ctx, `
 				UPDATE scheduled_tasks
 				SET status = 'completed', next_run_at = NULL, last_run_at = NOW(),
-				    retry_count = 0,
+				    last_status = 'success', retry_count = 0,
 				    locked_by = '', locked_at = NULL, lock_expires_at = NULL
 				WHERE id = $1
 			`, task.ID)
@@ -654,7 +657,7 @@ func (s *Scheduler) processTask(ctx context.Context, task TaskRow) {
 			_, _ = s.cfg.DB.ExecContext(ctx, `
 				UPDATE scheduled_tasks
 				SET status = 'pending', next_run_at = $1, last_run_at = NOW(),
-				    retry_count = 0,
+				    last_status = 'success', retry_count = 0,
 				    locked_by = '', locked_at = NULL, lock_expires_at = NULL
 				WHERE id = $2
 			`, nextRun, task.ID)
@@ -690,6 +693,8 @@ func (s *Scheduler) heartbeatLoop(ctx context.Context, taskID string, taskLockID
 }
 
 // reclaimStaleLocks finds tasks that were locked by a dead instance and resets them.
+// 每轮轮询都会调用：进程在任务执行中途重启时，锁到期时间在未来，
+// 启动时那一次回收拿不到它，若不周期性回收，任务会永远停在 running 再也不会被执行。
 func (s *Scheduler) reclaimStaleLocks(ctx context.Context) {
 	res, err := s.cfg.DB.ExecContext(ctx, `
 		UPDATE scheduled_tasks
@@ -697,7 +702,9 @@ func (s *Scheduler) reclaimStaleLocks(ctx context.Context) {
 		    locked_by = '',
 		    locked_at = NULL,
 		    lock_expires_at = NULL,
-		    retry_count = retry_count + 1
+		    retry_count = 0,
+		    last_status = 'failed',
+		    next_run_at = NOW()
 		WHERE COALESCE(shard_id, 0) = $1
 		  AND status = 'running'
 		  AND lock_expires_at < NOW()
@@ -738,6 +745,19 @@ func (s *Scheduler) recordExecution(task TaskRow, startedAt, finishedAt time.Tim
 	if result.NodeResults != nil {
 		nodeResultsJSON, _ = json.Marshal(result.NodeResults)
 	}
+	redact := func(text string) string {
+		if s.cfg.RedactOutput == nil {
+			return text
+		}
+		return s.cfg.RedactOutput(text)
+	}
+	if len(outputJSON) > 0 {
+		outputJSON = []byte(redact(string(outputJSON)))
+	}
+	if len(nodeResultsJSON) > 0 {
+		nodeResultsJSON = []byte(redact(string(nodeResultsJSON)))
+	}
+	errText := redact(result.Error)
 
 	// Look up resource name (script/workflow name)
 	var resourceName string
@@ -757,7 +777,7 @@ func (s *Scheduler) recordExecution(task TaskRow, startedAt, finishedAt time.Tim
 		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10,$11,$12,$13)
 		ON CONFLICT (id) DO NOTHING
 	`, execID, task.ID, task.TaskType, task.Name, resourceName, status,
-		orNull(inputJSON), orNull(outputJSON), orNull(nodeResultsJSON), result.Error,
+		orNull(inputJSON), orNull(outputJSON), orNull(nodeResultsJSON), errText,
 		startedAt, finishedAt, durationMs)
 	if err != nil {
 		log.Printf("[scheduler] record execution error task=%s: %v", task.ID, err)

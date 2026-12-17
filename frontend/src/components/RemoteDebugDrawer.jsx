@@ -237,6 +237,7 @@ export default function RemoteDebugDrawer({script, onClose, width = 720}) {
 
     const validateRequired = () => {
         for (const p of inputParams) {
+            if (p.password_id) continue;
             if (p.required && !paramValues[p.id]?.trim()) {
                 const bound = p.model_definition_id && p.display_field;
                 alert(`参数「${p.name || p.id}」为必填项，请${bound ? '从模型数据中选择' : '填写'}后再执行`);
@@ -559,7 +560,7 @@ export default function RemoteDebugDrawer({script, onClose, width = 720}) {
                             style={{flex: 1, padding: '10px 0', fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer',
                                 background: debugMode === 'local' ? 'var(--surface)' : 'transparent',
                                 color: debugMode === 'local' ? 'var(--text)' : 'var(--text-3)',
-                                borderBottom: debugMode === 'local' ? '2px solid rgba(59,130,246,0.5)' : '2px solid transparent'}}
+                                borderBottom: debugMode === 'local' ? '2px solid #1e3a8a' : '2px solid transparent'}}
                             onClick={() => switchMode('local')}>
                         <i className="bi bi-laptop" style={{marginRight: 4}}/> 本地执行
                     </button>
@@ -567,7 +568,7 @@ export default function RemoteDebugDrawer({script, onClose, width = 720}) {
                             style={{flex: 1, padding: '10px 0', fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer',
                                 background: debugMode === 'remote' ? 'var(--surface)' : 'transparent',
                                 color: debugMode === 'remote' ? 'var(--text)' : 'var(--text-3)',
-                                borderBottom: debugMode === 'remote' ? '2px solid rgba(59,130,246,0.5)' : '2px solid transparent'}}
+                                borderBottom: debugMode === 'remote' ? '2px solid #1e3a8a' : '2px solid transparent'}}
                             onClick={() => switchMode('remote')}>
                         <i className="bi bi-send" style={{marginRight: 4}}/> 远程执行
                     </button>
@@ -575,7 +576,7 @@ export default function RemoteDebugDrawer({script, onClose, width = 720}) {
                             style={{flex: 1, padding: '10px 0', fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer',
                                 background: debugMode === 'agent' ? 'var(--surface)' : 'transparent',
                                 color: debugMode === 'agent' ? 'var(--text)' : 'var(--text-3)',
-                                borderBottom: debugMode === 'agent' ? '2px solid rgba(59,130,246,0.5)' : '2px solid transparent'}}
+                                borderBottom: debugMode === 'agent' ? '2px solid #1e3a8a' : '2px solid transparent'}}
                             onClick={() => switchMode('agent')}>
                         <i className="bi bi-cpu" style={{marginRight: 4}}/> Agent执行
                     </button>

@@ -2640,6 +2640,9 @@ func main() {
 	}
 	appConfig = cfg
 	logging.Logf("CMDB", "配置加载成功")
+	// 品牌图片持久化目录锚定到配置文件所在目录：从不同工作目录启动时
+	// 上传目录不再漂移，已上传的 Logo/图标/头像重启后仍可访问。
+	handlers.SetBrandImageDir(filepath.Join(filepath.Dir(configFileName()), "uploads", "brand-images"))
 	// 执行超时统一入口：EXEC_TIMEOUT 段 + 旧键 SCHEDULER.task_timeout_min（仅在前者缺省时生效）
 	execfg.Init(cfg.ExecTimeout, cfg.Scheduler.TaskTimeoutMin)
 	logging.Logf("CMDB", "执行超时配置(%s): %s", configFileName(), execfg.Summary())
@@ -2709,6 +2712,7 @@ func main() {
 		RedisDB:        cfg.Scheduler.RedisDB,
 		ComputeNextRun: scheduler.ComputeNextCronRun,
 		ExecuteTask:    executeTask,
+		RedactOutput:   handlers.RedactPasswordPlaintexts,
 	})
 	currentShardID = cfg.Scheduler.ShardID
 	go taskScheduler.Start(context.Background())

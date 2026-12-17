@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"cmdb-server/handlers"
 )
 
 var (
@@ -175,7 +177,7 @@ func runScheduledTask(t InspectionTask) {
 	for _, res := range results {
 		_, err := db.Exec(
 			`INSERT INTO inspection_results (id, task_id, run_id, target, status, output, error_msg, executed_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			res.ID, res.TaskID, res.RunID, res.Target, res.Status, res.Output, res.ErrorMsg, res.ExecutedBy,
+			res.ID, res.TaskID, res.RunID, res.Target, res.Status, handlers.RedactPasswordPlaintexts(res.Output), handlers.RedactPasswordPlaintexts(res.ErrorMsg), res.ExecutedBy,
 		)
 		if err != nil {
 			log.Printf("[InspectionScheduler] save result: %v", err)

@@ -1022,7 +1022,8 @@ export default function ScriptList() {
                             <i className="bi bi-plus-circle"></i>
                             新建工具
                         </button>
-                        <button className={`btn btn-default ${selectMode ? 'is-active' : ''}`} onClick={toggleSelectMode} title="勾选多个工具后导出为 zip（含参数与依赖包）">
+                        <button className={`btn btn-default ${selectMode ? 'is-active' : ''}`} onClick={toggleSelectMode} title="勾选多个工具后导出为 zip（含参数与依赖包）"
+                                style={selectMode ? {background: '#f59e0b', color: '#fff', border: 'none'} : undefined}>
                             <i className="bi bi-check2-square"></i> {selectMode ? '取消选择' : '批量导出'}
                         </button>
                         {selectMode && (

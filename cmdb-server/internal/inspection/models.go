@@ -83,7 +83,7 @@ type TargetConfig struct {
 }
 
 type CheckItem struct {
-	Name   string `json:"name"`
+	Name    string `json:"name"`
 	Command string `json:"command"`
 }
 
@@ -95,31 +95,31 @@ type MySQLCredential struct {
 }
 
 type TaskConfig struct {
-	Checks           []CheckItem      `json:"checks"`
-	Timeout          int              `json:"timeout"`
-	ToolType         string           `json:"tool_type"`
-	Modules          string           `json:"modules"`
-	MySQLHost        string           `json:"mysql_host"`
-	MySQLPort        string           `json:"mysql_port"`
-	MySQLUser        string           `json:"mysql_user"`
-	MySQLPass        string           `json:"mysql_password"`
-	SQLQuery         string           `json:"sql_query"`
+	Checks           []CheckItem       `json:"checks"`
+	Timeout          int               `json:"timeout"`
+	ToolType         string            `json:"tool_type"`
+	Modules          string            `json:"modules"`
+	MySQLHost        string            `json:"mysql_host"`
+	MySQLPort        string            `json:"mysql_port"`
+	MySQLUser        string            `json:"mysql_user"`
+	MySQLPass        string            `json:"mysql_password"`
+	SQLQuery         string            `json:"sql_query"`
 	MySQLCredentials []MySQLCredential `json:"mysql_credentials"`
 }
 
 type PeriodicRecord struct {
-	ID           string `json:"id"`
-	TaskID       string `json:"task_id"`
-	TaskName     string `json:"task_name"`
-	RunID        string `json:"run_id"`
-	Status       string `json:"status"`
-	Schedule     string `json:"schedule"`
-	StartedAt    string `json:"started_at"`
-	FinishedAt   string `json:"finished_at,omitempty"`
-	DurationMs   int    `json:"duration_ms"`
-	ErrorMsg     string `json:"error_msg,omitempty"`
-	SourceType   string `json:"source_type"`
-	CreatedAt    string `json:"created_at"`
+	ID         string `json:"id"`
+	TaskID     string `json:"task_id"`
+	TaskName   string `json:"task_name"`
+	RunID      string `json:"run_id"`
+	Status     string `json:"status"`
+	Schedule   string `json:"schedule"`
+	StartedAt  string `json:"started_at"`
+	FinishedAt string `json:"finished_at,omitempty"`
+	DurationMs int    `json:"duration_ms"`
+	ErrorMsg   string `json:"error_msg,omitempty"`
+	SourceType string `json:"source_type"`
+	CreatedAt  string `json:"created_at"`
 }
 
 type AssetFind struct {

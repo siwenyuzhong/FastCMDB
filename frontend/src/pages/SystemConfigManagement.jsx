@@ -412,6 +412,7 @@ export default function SystemConfigManagement() {
         const out = [];
         items.forEach(item => {
             if (item.key === 'NAVIGATIONBAR_STYLE') return; // 不在配置管理页展示「导航栏样式」卡片（改由个人设置控制）
+            if (item.key === 'ARK') return; // 方舟登录配置并入「登录页面品牌」表单，不再单独展示卡片
             if (item.key === 'PYTHON2_PATH') return; // 并入 PYTHON_PATH 卡片
             if (item.key === 'PYTHON_PATH' && byKey.PYTHON2_PATH) {
                 const p2 = byKey.PYTHON2_PATH;
@@ -651,7 +652,7 @@ export default function SystemConfigManagement() {
                         />
                     </div>
                 ))}
-                {editing.key === 'LOGIN_PAGE' && (editing.form.login_mode === 'ark' || editing.form.login_mode === 'all') && (
+                {editing.key === 'LOGIN_PAGE' && (
                     <div style={{marginTop: 4, paddingTop: 14, borderTop: '1px dashed var(--border-2)'}}>
                         <div style={{fontSize: 13, fontWeight: 600, marginBottom: 4}}>
                             <i className="bi bi-shield-lock"/> 方舟登录配置
@@ -660,7 +661,9 @@ export default function SystemConfigManagement() {
                         <p style={{fontSize: 12, color: 'var(--text-3)', margin: '0 0 12px'}}>
                             {editing.form.login_mode === 'ark'
                                 ? '当前为「仅方舟登录」：必须启用方舟登录并填写认证服务地址，否则平台将没有可用的登录入口。'
-                                : '登录页会同时展示方舟登录入口；不需要时可不启用，留空即可。'}
+                                : editing.form.login_mode === 'common'
+                                    ? '当前为「仅普通登录」，方舟入口不会展示；需要时把登录方式改为 all 并启用方舟。'
+                                    : '登录页会同时展示方舟登录入口；不需要时可不启用，留空即可。'}
                         </p>
                         <div style={{display: 'flex', flexDirection: 'column', gap: 14}}>
                             {FORM_SCHEMAS.ARK.fields.map(f => (

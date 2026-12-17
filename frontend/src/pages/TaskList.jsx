@@ -709,7 +709,7 @@ export default function TaskList() {
 
         if (scriptParams.length > 0) {
             const names = scriptParams.filter(p => {
-                if (!p.required) return false;
+                if (!p.required || p.password_id) return false;
                 const val = paramValues[p.id];
                 return val === undefined || val === '' || val === null;
             }).map(p => `"${p.name || p.id}"`);
@@ -719,7 +719,7 @@ export default function TaskList() {
             }
         } else if (orchParams.length > 0) {
             const missing = orchParams.filter(p => {
-                if (!p.required) return false;
+                if (!p.required || p.password_id) return false;
                 const val = paramValues[p.id];
                 return val === undefined || val === '' || val === null;
             }).map(p => `"${p.name || p.id}"`);

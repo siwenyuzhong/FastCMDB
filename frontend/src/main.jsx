@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
-import {initRuntimeConfig, getLoginPageBranding} from './config';
+import {initRuntimeConfig, getLoginPageBranding, resolveBrandImageUrl} from './config';
 import 'bootstrap-icons/font/bootstrap-icons.css';
 import './assets/fonts.css';
 import './App.css';
@@ -15,7 +15,7 @@ initRuntimeConfig().then(() => {
     }
     // 站点图标同样跟随后端配置（local_config.yaml 里写的是 ./config/imgs/xxx，浏览器需用绝对路径）
     if (branding.brand_icon) {
-        const href = String(branding.brand_icon).replace(/^\.\//, '/');
+        const href = resolveBrandImageUrl(branding.brand_icon);
         let link = document.querySelector("link[rel~='icon']");
         if (!link) {
             link = document.createElement('link');

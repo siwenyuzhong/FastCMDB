@@ -382,12 +382,23 @@ function DiscoveryDrawer({discovery, scripts, models, onSave, onClose, canSchedu
                 <div style={{maxHeight: selectedScriptParams.length > 4 ? '200px' : 'none', overflowY: selectedScriptParams.length > 4 ? 'auto' : 'visible'}}>
                 {selectedScriptParams.map(p => (
                   <div key={p.id} className="form-group" style={{marginBottom: 10}}>
-                    <label style={{fontSize: 12}}>{p.name || p.id}{p.required ? <span style={{color: '#ef4444', marginLeft: 2}}>*</span> : null}</label>
-                    <input type={p.secret ? "password" : "text"} value={paramValues[p.id] || ''}
-                      onChange={e => setParamValues(prev => ({...prev, [p.id]: e.target.value}))}
-                      placeholder={`请输入${p.name || p.id}`}
-                      style={{width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid var(--border-2)',
-                        background: 'var(--surface)', color: 'var(--text)', fontSize: 13, boxSizing: 'border-box'}} />
+                    <label style={{fontSize: 12}}>{p.name || p.id}{p.required && !p.password_id ? <span style={{color: '#ef4444', marginLeft: 2}}>*</span> : null}</label>
+                    {p.password_id ? (
+                      <div style={{
+                        display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px',
+                        borderRadius: 6, border: '1px dashed var(--border-2)',
+                        background: 'var(--surface-2)', color: 'var(--text-2)', fontSize: 13,
+                      }}>
+                        <i className="bi bi-key-fill" style={{color: '#ef4444'}}/>
+                        已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
+                      </div>
+                    ) : (
+                      <input type={p.secret ? "password" : "text"} value={paramValues[p.id] || ''}
+                        onChange={e => setParamValues(prev => ({...prev, [p.id]: e.target.value}))}
+                        placeholder={`请输入${p.name || p.id}`}
+                        style={{width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid var(--border-2)',
+                          background: 'var(--surface)', color: 'var(--text)', fontSize: 13, boxSizing: 'border-box'}} />
+                    )}
                   </div>
                 ))}
               </div>

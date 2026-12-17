@@ -170,7 +170,7 @@ func runRemoteDebugTask(ctx context.Context, cancel context.CancelFunc, taskID, 
 
 func updateRemoteDebugHostResults(taskID string, hostResults []map[string]interface{}) {
 	b, _ := json.Marshal(hostResults)
-	_, _ = DB.Exec(`UPDATE remote_debug_tasks SET host_results=$1::jsonb WHERE id=$2`, string(b), taskID)
+	_, _ = DB.Exec(`UPDATE remote_debug_tasks SET host_results=$1::jsonb WHERE id=$2`, RedactPasswordPlaintexts(string(b)), taskID)
 }
 
 // updateRemoteDebugTaskStatus 写回任务终态。

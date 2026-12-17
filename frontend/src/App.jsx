@@ -2,7 +2,7 @@ import React, {useEffect} from 'react';
 import {BrowserRouter, Navigate, Route, Routes, useLocation} from 'react-router-dom';
 import {ThemeProvider} from './ThemeContext';
 import {AuthProvider, useAuth} from './AuthContext';
-import {getLoginPageBranding} from './config';
+import {getLoginPageBranding, resolveBrandImageUrl} from './config';
 import HomePage from './pages/HomePage';
 import Dashboard from './pages/Dashboard';
 import ChatHome from './pages/ChatHome';
@@ -286,7 +286,7 @@ function App() {
         const branding = getLoginPageBranding() || {};
         const brandIcon = branding.brand_icon || '';
         if (!brandIcon || !/\.(png|jpe?g|gif|svg|ico|webp|bmp)$/i.test(brandIcon)) return;
-        const href = brandIcon.replace(/^\.\//, '/');
+        const href = resolveBrandImageUrl(brandIcon);
         let link = document.querySelector("link[rel~='icon']");
         if (!link) {
             link = document.createElement('link');

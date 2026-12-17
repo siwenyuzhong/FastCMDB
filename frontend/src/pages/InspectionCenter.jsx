@@ -600,7 +600,7 @@ ${r.ai_suggestion ? `<hr style="border:none;border-top:1px solid #e2e8f0;margin:
       if (!Array.isArray(params)) continue;
       const values = toolParams[t.id] || {};
       for (const p of params) {
-        if (!p.required) continue;
+        if (!p.required || p.password_id) continue;
         const val = values[p.name] !== undefined ? values[p.name] : p.default;
         if (val === undefined || val === null || String(val).trim() === '') {
           missing.push({tool: t.name, param: p.name || p.description});
@@ -624,8 +624,10 @@ ${r.ai_suggestion ? `<hr style="border:none;border-top:1px solid #e2e8f0;margin:
       const values = toolParams[t.id] || {};
       let params = [];
       try { params = JSON.parse(t.input_params || '[]'); } catch {}
-      const paramLines = Array.isArray(params) ? params.filter(p => values[p.name] !== undefined && values[p.name] !== '').map(p => {
-        const v = values[p.name] !== undefined ? values[p.name] : p.default;
+      const paramLines = Array.isArray(params) ? params.filter(p => p.password_id || (values[p.name] !== undefined && values[p.name] !== '')).map(p => {
+        const v = p.password_id
+          ? `__FASTCMDB_PWD_${p.password_id}__`
+          : (values[p.name] !== undefined ? values[p.name] : p.default);
         if (t.type === 'python') return `import os; os.environ[${JSON.stringify(p.name)}] = ${JSON.stringify(v)}`;
         return `export ${p.name}="${String(v).replace(/"/g, '\\"')}"`;
       }) : [];
@@ -1852,16 +1854,23 @@ ${r.ai_suggestion ? `<hr style="border:none;border-top:1px solid #e2e8f0;margin:
                               {params.map(p => (
                                 <div key={p.name} style={{display: 'flex', alignItems: 'center', gap: 6}}>
                                   <span style={{fontSize: 12, color: 'var(--text-2)', whiteSpace: 'nowrap', minWidth: 60}}>{p.label || p.name}</span>
-                                  <input type={p.type === 'password' ? 'password' : 'text'}
-                                    placeholder={p.description || p.name}
-                                    value={values[p.name] !== undefined ? values[p.name] : (p.default !== undefined ? p.default : '')}
-                                    onChange={e => {
-                                      const v = e.target.value;
-                                      setToolParams(prev => ({...prev, [tool.id]: {...(prev[tool.id] || {}), [p.name]: v}}));
-                                    }}
-                                    onClick={e => e.stopPropagation()}
-                                    style={{flex: 1, fontSize: 12, padding: '3px 6px', border: '1px solid var(--border-2)', borderRadius: 4, background: 'transparent', color: 'var(--text)'}}/>
-                                  {p.required && <span style={{fontSize: 11, color: '#ef4444'}}>*</span>}
+                                  {p.password_id ? (
+                                    <span style={{flex: 1, fontSize: 12, color: 'var(--text-3)'}}>
+                                      <i className="bi bi-key-fill" style={{color: '#ef4444', marginRight: 4}}/>
+                                      已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
+                                    </span>
+                                  ) : (
+                                    <input type={p.type === 'password' ? 'password' : 'text'}
+                                      placeholder={p.description || p.name}
+                                      value={values[p.name] !== undefined ? values[p.name] : (p.default !== undefined ? p.default : '')}
+                                      onChange={e => {
+                                        const v = e.target.value;
+                                        setToolParams(prev => ({...prev, [tool.id]: {...(prev[tool.id] || {}), [p.name]: v}}));
+                                      }}
+                                      onClick={e => e.stopPropagation()}
+                                      style={{flex: 1, fontSize: 12, padding: '3px 6px', border: '1px solid var(--border-2)', borderRadius: 4, background: 'transparent', color: 'var(--text)'}}/>
+                                  )}
+                                  {p.required && !p.password_id && <span style={{fontSize: 11, color: '#ef4444'}}>*</span>}
                                 </div>
                               ))}
                             </div>

@@ -65,6 +65,10 @@ func scanAgentDebugTask(scanner interface {
 	if agentResultsJSON.Valid && agentResultsJSON.String != "" {
 		json.Unmarshal([]byte(agentResultsJSON.String), &t.AgentResults)
 	}
+	for i := range t.AgentResults {
+		t.AgentResults[i].Output = RedactPasswordPlaintexts(t.AgentResults[i].Output)
+		t.AgentResults[i].Error = RedactPasswordPlaintexts(t.AgentResults[i].Error)
+	}
 	if paramValuesJSON.Valid && paramValuesJSON.String != "" {
 		json.Unmarshal([]byte(paramValuesJSON.String), &t.ParamValues)
 	}
@@ -308,7 +312,7 @@ func dispatchAgentDebugTask(ctx context.Context, cancel context.CancelFunc, task
 				output += agentData.Stderr
 			}
 
-			result.Output = output
+			result.Output = RedactPasswordPlaintexts(output)
 			returnCode := agentData.ExitCode
 			result.ReturnCode = &returnCode
 
@@ -392,7 +396,7 @@ func updateAgentResult(taskID, agentID string, result AgentDebugHostResult) {
 	newJSON, _ := json.Marshal(existingResults)
 	DB.ExecContext(ctx,
 		`UPDATE agent_debug_tasks SET agent_results=$1::jsonb WHERE id=$2`,
-		string(newJSON), taskID)
+		RedactPasswordPlaintexts(string(newJSON)), taskID)
 }
 
 // @Summary      取消Agent调试任务
@@ -617,11 +621,12 @@ func UpdateAgentDebugTask(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if body.AgentResults != nil {
 		agentResultsJSON, _ := json.Marshal(body.AgentResults)
+		agentResultsText := RedactPasswordPlaintexts(string(agentResultsJSON))
 		if body.Status != nil && (*body.Status == "completed" || *body.Status == "failed") {
 			now := time.Now().UTC().Format(time.RFC3339)
 			_, err := DB.ExecContext(r.Context(),
 				`UPDATE agent_debug_tasks SET agent_results=$1::jsonb, status=$2, finished_at=$3 WHERE id=$4`,
-				string(agentResultsJSON), *body.Status, now, id)
+				agentResultsText, *body.Status, now, id)
 			if err != nil {
 				JsonError(w, err.Error(), 500)
 				return
@@ -629,7 +634,7 @@ func UpdateAgentDebugTask(w http.ResponseWriter, r *http.Request) {
 		} else {
 			_, err := DB.ExecContext(r.Context(),
 				`UPDATE agent_debug_tasks SET agent_results=$1::jsonb WHERE id=$2`,
-				string(agentResultsJSON), id)
+				agentResultsText, id)
 			if err != nil {
 				JsonError(w, err.Error(), 500)
 				return

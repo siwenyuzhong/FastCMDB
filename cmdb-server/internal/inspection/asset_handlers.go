@@ -542,7 +542,7 @@ func runAssetFind(w http.ResponseWriter, r *http.Request) {
 						details = append(details, hostLabel+": 跳过入库(脚本未成功)")
 						continue
 					}
-					if err := pushScriptOutputToModels(a.ModelConfigType, a.ModelConfig, hr.Output, authToken); err != nil {
+					if err := pushScriptOutputToModels(a.ModelConfigType, a.ModelConfig, handlers.RedactPasswordPlaintexts(hr.Output), authToken); err != nil {
 						details = append(details, fmt.Sprintf("%s: 入库失败-%v", hostLabel, err))
 						dataStepStatus = "failed"
 						overallStatus = "failed"
@@ -555,7 +555,7 @@ func runAssetFind(w http.ResponseWriter, r *http.Request) {
 				}
 				dataStepMsg = strings.Join(details, "; ")
 			} else {
-				if err := pushScriptOutputToModels(a.ModelConfigType, a.ModelConfig, output, authToken); err != nil {
+				if err := pushScriptOutputToModels(a.ModelConfigType, a.ModelConfig, handlers.RedactPasswordPlaintexts(output), authToken); err != nil {
 					dataStepMsg = fmt.Sprintf("数据入库失败: %v", err)
 					dataStepStatus = "failed"
 					overallStatus = "failed"
@@ -586,7 +586,7 @@ func runAssetFind(w http.ResponseWriter, r *http.Request) {
 
 		db.Exec(`UPDATE asserts_find SET status=$1, updated_at=NOW() WHERE id=$2`, overallStatus, a.ID)
 		db.Exec(`UPDATE asset_discovery_records SET status=$1, script_output=$2, error_msg=$3, finished_at=$4, duration_ms=$5, steps_result=$6 WHERE id=$7`,
-			overallStatus, output, errorMsg, finishedAt, durationMs, stepsJSON, recordID)
+			overallStatus, handlers.RedactPasswordPlaintexts(output), handlers.RedactPasswordPlaintexts(errorMsg), finishedAt, durationMs, handlers.RedactPasswordPlaintexts(string(stepsJSON)), recordID)
 	})
 }
 
@@ -1062,6 +1062,11 @@ func listAssetDiscoveryRecords(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		json.Unmarshal([]byte(stepsJSON), &r.StepsResult)
+		r.ScriptOutput = handlers.RedactPasswordPlaintexts(r.ScriptOutput)
+		r.ErrorMsg = handlers.RedactPasswordPlaintexts(r.ErrorMsg)
+		for i := range r.StepsResult {
+			r.StepsResult[i].Message = handlers.RedactPasswordPlaintexts(r.StepsResult[i].Message)
+		}
 		r.StartedAt = startedAt.Format("2006-01-02 15:04:05")
 		if finishedAt != nil {
 			r.FinishedAt = finishedAt.Format("2006-01-02 15:04:05")
@@ -1237,7 +1242,7 @@ func runAssetFindScheduled(a AssetFind) {
 					details = append(details, hostLabel+": 跳过入库(脚本未成功)")
 					continue
 				}
-				if err := pushScriptOutputToModels(a.ModelConfigType, a.ModelConfig, hr.Output, token); err != nil {
+				if err := pushScriptOutputToModels(a.ModelConfigType, a.ModelConfig, handlers.RedactPasswordPlaintexts(hr.Output), token); err != nil {
 					details = append(details, fmt.Sprintf("%s: 入库失败-%v", hostLabel, err))
 					dataStepStatus = "failed"
 					overallStatus = "failed"
@@ -1250,7 +1255,7 @@ func runAssetFindScheduled(a AssetFind) {
 			}
 			dataStepMsg = strings.Join(details, "; ")
 		} else {
-			if err := pushScriptOutputToModels(a.ModelConfigType, a.ModelConfig, output, token); err != nil {
+			if err := pushScriptOutputToModels(a.ModelConfigType, a.ModelConfig, handlers.RedactPasswordPlaintexts(output), token); err != nil {
 				dataStepMsg = fmt.Sprintf("数据入库失败: %v", err)
 				dataStepStatus = "failed"
 				overallStatus = "failed"
@@ -1285,7 +1290,7 @@ func runAssetFindScheduled(a AssetFind) {
 	}
 	db.Exec(`UPDATE asserts_find SET status=$1, next_run_at=$2, updated_at=NOW() WHERE id=$3`, overallStatus, nextRunAt, a.ID)
 	db.Exec(`UPDATE asset_discovery_records SET status=$1, script_output=$2, error_msg=$3, finished_at=$4, duration_ms=$5, steps_result=$6 WHERE id=$7`,
-		overallStatus, output, errorMsg, finishedAt, durationMs, stepsJSON, recordID)
+		overallStatus, handlers.RedactPasswordPlaintexts(output), handlers.RedactPasswordPlaintexts(errorMsg), finishedAt, durationMs, handlers.RedactPasswordPlaintexts(string(stepsJSON)), recordID)
 }
 
 // @Summary      获取资产发现执行记录
@@ -1339,6 +1344,11 @@ func listAssetFindRecords(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		json.Unmarshal([]byte(stepsJSON), &r.StepsResult)
+		r.ScriptOutput = handlers.RedactPasswordPlaintexts(r.ScriptOutput)
+		r.ErrorMsg = handlers.RedactPasswordPlaintexts(r.ErrorMsg)
+		for i := range r.StepsResult {
+			r.StepsResult[i].Message = handlers.RedactPasswordPlaintexts(r.StepsResult[i].Message)
+		}
 		r.StartedAt = startedAt.Format("2006-01-02 15:04:05")
 		if finishedAt != nil {
 			r.FinishedAt = finishedAt.Format("2006-01-02 15:04:05")

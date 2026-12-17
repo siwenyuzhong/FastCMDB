@@ -27,6 +27,9 @@ type SchedulerConfig struct {
 	RedisDB        int
 	ComputeNextRun func(expr string, from time.Time) (time.Time, error)
 	ExecuteTask    func(ctx context.Context, taskID, userID, taskType, workflowID, scriptID string, input map[string]any) ExecutionResult
+	// RedactOutput 在写入 task_executions 前对输出/错误做脱敏（例如密码明文打码）。
+	// scheduler 不能反向 import handlers，由 main.go 注入 handlers.RedactPasswordPlaintexts。
+	RedactOutput func(string) string
 }
 
 type SchedulerInfo struct {

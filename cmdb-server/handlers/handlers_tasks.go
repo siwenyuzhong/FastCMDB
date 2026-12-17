@@ -72,6 +72,18 @@ type TaskExecutionRecord struct {
 	Username     string          `json:"username"`
 }
 
+// redactSecrets 对历史执行记录做读取期脱敏：
+// 早期版本直接把脚本输出落库，绑定密码的明文可能已存在 task_executions 中。
+func (r *TaskExecutionRecord) redactSecrets() {
+	if len(r.Output) > 0 {
+		r.Output = json.RawMessage(RedactPasswordPlaintexts(string(r.Output)))
+	}
+	if len(r.NodeResults) > 0 {
+		r.NodeResults = json.RawMessage(RedactPasswordPlaintexts(string(r.NodeResults)))
+	}
+	r.Error = RedactPasswordPlaintexts(r.Error)
+}
+
 // ---- CRUD ----
 
 // @Summary      查询定时任务列表
@@ -558,7 +570,13 @@ func RunTaskNow(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		paramsMap := make(map[string]string)
-		for k, v := range input {
+		boundInput := input
+		if task.Type == "script" && task.ScriptID != "" {
+			// Agent 分支不会走 ExecuteRemotely/RunScriptByType，必须在这里单独注入，
+			// 否则绑定密码管理的参数只会拿到流程里留空的占位值。
+			boundInput = ApplyPasswordBindings(r.Context(), task.ScriptID, input)
+		}
+		for k, v := range boundInput {
 			paramsMap[k] = fmt.Sprintf("%v", v)
 		}
 
@@ -649,7 +667,7 @@ func RunTaskNow(w http.ResponseWriter, r *http.Request) {
 				outputJSON, _ := json.Marshal(map[string]any{"output": output, "agent_id": aid})
 				DB.ExecContext(context.Background(), `
 					UPDATE task_executions SET status=$1, output=$2::jsonb, error=$3, finished_at=$4, duration_ms=$5 WHERE id=$6
-				`, status, string(outputJSON), execErr, finishedAt, durationMs, eid)
+				`, status, RedactPasswordPlaintexts(string(outputJSON)), RedactPasswordPlaintexts(execErr), finishedAt, durationMs, eid)
 			}(execID, agentID, id)
 		}
 		// Update last run status after all agents finish
@@ -720,10 +738,10 @@ func RunTaskNow(w http.ResponseWriter, r *http.Request) {
 				nodeResultsJSON, _ := json.Marshal(nodeResults)
 				DB.ExecContext(context.Background(), `
 					UPDATE task_executions SET status=$1, output=$2::jsonb, node_results=$3::jsonb, error=$4, finished_at=$5, duration_ms=$6 WHERE id=$7
-				`, status, string(outputJSON), string(nodeResultsJSON), execErr, finishedAt, durationMs, execID)
+				`, status, RedactPasswordPlaintexts(string(outputJSON)), RedactPasswordPlaintexts(string(nodeResultsJSON)), RedactPasswordPlaintexts(execErr), finishedAt, durationMs, execID)
 				DB.ExecContext(context.Background(), `
 					UPDATE scheduled_tasks SET last_run_at=$1, last_status=$2, last_error=$3 WHERE id=$4
-				`, finishedAt, status, execErr, task.ID)
+				`, finishedAt, status, RedactPasswordPlaintexts(execErr), task.ID)
 			}()
 
 			if task.Type == "script" {
@@ -801,7 +819,7 @@ func RunTaskNow(w http.ResponseWriter, r *http.Request) {
 			outputJSON, _ := json.Marshal(map[string]any{"output": output, "host_id": hid})
 			DB.ExecContext(context.Background(), `
 				UPDATE task_executions SET status=$1, output=$2::jsonb, error=$3, finished_at=$4, duration_ms=$5 WHERE id=$6
-			`, status, string(outputJSON), execErr, finishedAt, durationMs, eid)
+			`, status, RedactPasswordPlaintexts(string(outputJSON)), RedactPasswordPlaintexts(execErr), finishedAt, durationMs, eid)
 		}(execID, hostID)
 	}
 	// Update last run status on the task after the last host finishes
@@ -927,6 +945,7 @@ func ListAllTaskExecutions(w http.ResponseWriter, r *http.Request) {
 		if finished.Valid {
 			r.FinishedAt = &finished.String
 		}
+		r.redactSecrets()
 		records = append(records, r)
 	}
 	if records == nil {
@@ -1012,6 +1031,7 @@ func GetTaskExecution(w http.ResponseWriter, r *http.Request) {
 	if finished.Valid {
 		rec.FinishedAt = &finished.String
 	}
+	rec.redactSecrets()
 	JsonOK(w, rec)
 }
 
@@ -1050,6 +1070,7 @@ func ListTaskExecutions(w http.ResponseWriter, r *http.Request) {
 		if finished.Valid {
 			r.FinishedAt = &finished.String
 		}
+		r.redactSecrets()
 		records = append(records, r)
 	}
 	if records == nil {

@@ -5,7 +5,7 @@ import {useAuth} from '../AuthContext';
 import AppSidebar from '../components/AppSidebar';
 import Modal from '../components/Modal';
 import {getStoredAuthToken} from '../api';
-import {getAssistantApiBase, getBrandLogo, getCmdbApiBase, getLoginPageBranding} from '../config';
+import {getAssistantApiBase, getBrandLogo, getCmdbApiBase, getLoginPageBranding, resolveBrandImageUrl} from '../config';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import TopologyGraph from '../components/TopologyGraph';
@@ -637,7 +637,7 @@ export default function ChatHome() {
     const brandLogo = getBrandLogo();
     const rawAiAvatar = branding.ai_avatar
         || (brandLogo?.type === 'image' ? brandLogo.value : '');
-    const aiAvatarSrc = String(rawAiAvatar || '').replace(/^\.\//, '/');
+    const aiAvatarSrc = resolveBrandImageUrl(rawAiAvatar);
 
     const [sessions, setSessions] = useState([]);
     const [currentSessionId, setCurrentSessionId] = useState(() => localStorage.getItem('chatCurrentSessionId') || null);

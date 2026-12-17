@@ -11,15 +11,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
 
 const passwordCipherPrefix = "pwd256gcm:"
+
+// passwordCategoryMaxLen 限制分类名称的最大字符数（按字符计，非字节）。
+const passwordCategoryMaxLen = 32
 
 // passwordCipherKey 返回密码管理专用的 32 字节 AES 密钥。
 // 优先使用配置中的合法 32 字节 base64 密钥；若未配置或格式非法，
@@ -83,6 +89,7 @@ func passwordDecrypt(cipherB64 string) (string, error) {
 type PasswordEntry struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
+	Category    string `json:"category"`
 	Description string `json:"description"`
 	ValueMasked string `json:"value_masked"`
 	CreatedBy   string `json:"created_by"`
@@ -92,12 +99,107 @@ type PasswordEntry struct {
 
 const passwordMaskedValue = "••••••••"
 
+const passwordRedactedMark = "******"
+
+// passwordMinRedactLen 低于该长度的密码不参与输出脱敏，避免误伤普通日志文本。
+const passwordMinRedactLen = 4
+
+// passwordTokenPrefix/Suffix 是巡检中心等「内联脚本」场景使用的密码占位符：
+// 前端只写入 __FASTCMDB_PWD_<password_id>__，服务端在执行前替换为解密明文，
+// 保证页面与落库配置里永远不出现明文。
+const (
+	passwordTokenPrefix = "__FASTCMDB_PWD_"
+	passwordTokenSuffix = "__"
+)
+
+// PasswordTokenFor 返回某个密码记录对应的占位符（供前端生成配置时使用）。
+func PasswordTokenFor(passwordID string) string {
+	return passwordTokenPrefix + strings.TrimSpace(passwordID) + passwordTokenSuffix
+}
+
+// ResolvePasswordTokens 把文本中的密码占位符替换为解密后的明文。
+// 查不到记录时替换为空串并记录日志，避免占位符被当成真实参数执行。
+func ResolvePasswordTokens(text string) string {
+	if !strings.Contains(text, passwordTokenPrefix) || DB == nil {
+		return text
+	}
+	for {
+		start := strings.Index(text, passwordTokenPrefix)
+		if start < 0 {
+			return text
+		}
+		rest := text[start+len(passwordTokenPrefix):]
+		end := strings.Index(rest, passwordTokenSuffix)
+		if end < 0 {
+			return text
+		}
+		id := rest[:end]
+		var cipher string
+		plain := ""
+		if err := DB.QueryRow(`SELECT cipher_value FROM password_entries WHERE id=$1`, id).Scan(&cipher); err == nil {
+			if v, derr := passwordDecrypt(cipher); derr == nil {
+				plain = v
+			} else {
+				log.Printf("[password-token] 解密失败 id=%s: %v", id, derr)
+			}
+		} else {
+			log.Printf("[password-token] 密码记录不存在 id=%s", id)
+		}
+		text = text[:start] + plain + rest[end+len(passwordTokenSuffix):]
+	}
+}
+
+// allPasswordPlaintexts 解密全部密码记录，返回用于输出脱敏的明文列表。
+// 返回值只用于内存中的字符串替换，不会写入任何响应或日志。
+func allPasswordPlaintexts(ctx context.Context) []string {
+	if DB == nil {
+		return nil
+	}
+	rows, err := DB.QueryContext(ctx, `SELECT cipher_value FROM password_entries`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	var out []string
+	for rows.Next() {
+		var cipher string
+		if rows.Scan(&cipher) != nil {
+			continue
+		}
+		plain, err := passwordDecrypt(cipher)
+		if err != nil || utf8.RuneCountInString(plain) < passwordMinRedactLen || seen[plain] {
+			continue
+		}
+		seen[plain] = true
+		out = append(out, plain)
+	}
+	return out
+}
+
+// RedactPasswordPlaintexts 把文本中出现的密码明文替换为掩码。
+// 脚本通过 print/echo 等方式回显绑定密码时，页面与数据库都不会再出现明文；
+// 同时覆盖 JSON 转义后的形式，避免结构化输出中漏网。
+func RedactPasswordPlaintexts(text string) string {
+	if text == "" {
+		return text
+	}
+	for _, secret := range allPasswordPlaintexts(context.Background()) {
+		text = strings.ReplaceAll(text, secret, passwordRedactedMark)
+		if escaped := strings.Trim(strconv.Quote(secret), `"`); escaped != secret {
+			text = strings.ReplaceAll(text, escaped, passwordRedactedMark)
+		}
+	}
+	return text
+}
+
 // InitPasswordsTable 确保密码管理表存在（首次启动服务时自动初始化）。
 func InitPasswordsTable() error {
 	_, err := DB.Exec(`
 		CREATE TABLE IF NOT EXISTS password_entries (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
+			category TEXT DEFAULT '',
 			cipher_value TEXT NOT NULL,
 			description TEXT DEFAULT '',
 			created_by TEXT DEFAULT 'system',
@@ -107,6 +209,7 @@ func InitPasswordsTable() error {
 	if err != nil {
 		return fmt.Errorf("create password_entries: %w", err)
 	}
+	DB.Exec(`ALTER TABLE password_entries ADD COLUMN IF NOT EXISTS category TEXT DEFAULT ''`)
 	DB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_password_entries_name ON password_entries(name)`)
 	return nil
 }
@@ -115,10 +218,10 @@ func InitPasswordsTable() error {
 // 仅返回密码名称与掩码，绝不返回明文。
 func ListPasswordEntries(w http.ResponseWriter, r *http.Request) {
 	rows, err := DB.Query(`
-		SELECT id, name, COALESCE(description,''), COALESCE(created_by,'system'),
+		SELECT id, name, COALESCE(category,''), COALESCE(description,''), COALESCE(created_by,'system'),
 		       COALESCE(to_char(created_at, 'YYYY-MM-DD HH24:MI:SS'), ''),
 		       COALESCE(to_char(updated_at, 'YYYY-MM-DD HH24:MI:SS'), '')
-		FROM password_entries ORDER BY name ASC`)
+		FROM password_entries ORDER BY category ASC, name ASC`)
 	if err != nil {
 		JsonError(w, err.Error(), 500)
 		return
@@ -128,7 +231,7 @@ func ListPasswordEntries(w http.ResponseWriter, r *http.Request) {
 	var items []PasswordEntry
 	for rows.Next() {
 		var p PasswordEntry
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Category, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			continue
 		}
 		p.ValueMasked = passwordMaskedValue
@@ -145,6 +248,7 @@ func CreatePasswordEntry(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name        string `json:"name"`
 		Value       string `json:"value"`
+		Category    string `json:"category"`
 		Description string `json:"description"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -154,6 +258,11 @@ func CreatePasswordEntry(w http.ResponseWriter, r *http.Request) {
 	body.Name = strings.TrimSpace(body.Name)
 	if body.Name == "" {
 		JsonError(w, "密码名称必填", 400)
+		return
+	}
+	body.Category = strings.TrimSpace(body.Category)
+	if utf8.RuneCountInString(body.Category) > passwordCategoryMaxLen {
+		JsonError(w, fmt.Sprintf("分类名称不能超过 %d 个字符", passwordCategoryMaxLen), 400)
 		return
 	}
 	if body.Value == "" {
@@ -181,9 +290,9 @@ func CreatePasswordEntry(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	id := uuid.New().String()
 	_, err = DB.Exec(
-		`INSERT INTO password_entries (id, name, cipher_value, description, created_by, created_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		id, body.Name, cipher, body.Description, createdBy, now, now)
+		`INSERT INTO password_entries (id, name, category, cipher_value, description, created_by, created_at, updated_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		id, body.Name, strings.TrimSpace(body.Category), cipher, body.Description, createdBy, now, now)
 	if err != nil {
 		JsonError(w, err.Error(), 500)
 		return
@@ -198,6 +307,7 @@ func UpdatePasswordEntry(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name        *string `json:"name"`
 		Value       *string `json:"value"`
+		Category    *string `json:"category"`
 		Description *string `json:"description"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -232,6 +342,16 @@ func UpdatePasswordEntry(w http.ResponseWriter, r *http.Request) {
 		}
 		sets = append(sets, fmt.Sprintf("cipher_value=$%d", n))
 		args = append(args, cipher)
+		n++
+	}
+	if body.Category != nil {
+		category := strings.TrimSpace(*body.Category)
+		if utf8.RuneCountInString(category) > passwordCategoryMaxLen {
+			JsonError(w, fmt.Sprintf("分类名称不能超过 %d 个字符", passwordCategoryMaxLen), 400)
+			return
+		}
+		sets = append(sets, fmt.Sprintf("category=$%d", n))
+		args = append(args, category)
 		n++
 	}
 	if body.Description != nil {
@@ -306,12 +426,24 @@ func ApplyPasswordBindings(ctx context.Context, scriptID string, input map[strin
 			continue
 		}
 		var cipher string
-		if err := DB.QueryRowContext(ctx, `SELECT cipher_value FROM password_entries WHERE id=$1`, p.PasswordID).Scan(&cipher); err != nil {
-			input[key] = ""
-			continue
+		err := DB.QueryRowContext(ctx, `SELECT cipher_value FROM password_entries WHERE id=$1`, p.PasswordID).Scan(&cipher)
+		if err != nil {
+			// 密码记录被删除后重新创建时 id 会变化，按名称回退匹配一次，
+			// 避免工具参数里的旧 password_id 让脚本拿到空值。
+			if name := strings.TrimSpace(p.PasswordName); name != "" {
+				err = DB.QueryRowContext(ctx, `SELECT cipher_value FROM password_entries WHERE name=$1`, name).Scan(&cipher)
+			}
+			if err != nil {
+				log.Printf("[password-binding] script=%s param=%s 绑定的密码已不存在(id=%s name=%q)，本次注入为空",
+					scriptID, key, p.PasswordID, p.PasswordName)
+				input[key] = ""
+				continue
+			}
 		}
 		plain, err := passwordDecrypt(cipher)
 		if err != nil {
+			log.Printf("[password-binding] script=%s param=%s 密码解密失败(密码记录 id=%s): %v",
+				scriptID, key, p.PasswordID, err)
 			input[key] = ""
 			continue
 		}

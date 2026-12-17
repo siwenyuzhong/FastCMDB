@@ -55,6 +55,10 @@ func scanRemoteDebugTask(scanner interface {
 	if hostResultsJSON.Valid && hostResultsJSON.String != "" {
 		json.Unmarshal([]byte(hostResultsJSON.String), &t.HostResults)
 	}
+	for i := range t.HostResults {
+		t.HostResults[i].Output = RedactPasswordPlaintexts(t.HostResults[i].Output)
+		t.HostResults[i].Error = RedactPasswordPlaintexts(t.HostResults[i].Error)
+	}
 	if paramValuesJSON.Valid && paramValuesJSON.String != "" {
 		json.Unmarshal([]byte(paramValuesJSON.String), &t.ParamValues)
 	}
@@ -328,11 +332,12 @@ func UpdateRemoteDebugTask(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if body.HostResults != nil {
 		hostResultsJSON, _ := json.Marshal(body.HostResults)
+		hostResultsText := RedactPasswordPlaintexts(string(hostResultsJSON))
 		if body.Status != nil && *body.Status == "completed" {
 			now := time.Now().UTC().Format(time.RFC3339)
 			_, err := DB.ExecContext(r.Context(),
 				`UPDATE remote_debug_tasks SET host_results=$1::jsonb, status=$2, finished_at=$3 WHERE id=$4`,
-				string(hostResultsJSON), *body.Status, now, id)
+				hostResultsText, *body.Status, now, id)
 			if err != nil {
 				JsonError(w, err.Error(), 500)
 				return
@@ -340,7 +345,7 @@ func UpdateRemoteDebugTask(w http.ResponseWriter, r *http.Request) {
 		} else {
 			_, err := DB.ExecContext(r.Context(),
 				`UPDATE remote_debug_tasks SET host_results=$1::jsonb WHERE id=$2`,
-				string(hostResultsJSON), id)
+				hostResultsText, id)
 			if err != nil {
 				JsonError(w, err.Error(), 500)
 				return

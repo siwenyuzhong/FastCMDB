@@ -280,7 +280,20 @@ func listExecutionsHandler(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), 500)
 		return
 	}
+	for i := range execs {
+		execs[i] = sanitizeExecutionForDisplay(execs[i])
+	}
 	jsonOK(w, execs)
+}
+
+// sanitizeExecutionForDisplay 把执行记录里可能回显出来的绑定密码明文打码。
+// 只作用于返回给页面的副本，resume_data / 内存中的节点输出保持原样，
+// 避免破坏后续节点对密码值的引用。
+func sanitizeExecutionForDisplay(exec Execution) Execution {
+	exec.NodeLogs = handlers.RedactPasswordPlaintexts(exec.NodeLogs)
+	exec.NodeBranches = handlers.RedactPasswordPlaintexts(exec.NodeBranches)
+	exec.NodeSnapshots = handlers.RedactPasswordPlaintexts(exec.NodeSnapshots)
+	return exec
 }
 
 // @Summary      获取执行记录详情
@@ -299,7 +312,7 @@ func getExecutionHandler(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "not found", 404)
 		return
 	}
-	jsonResult(w, exec)
+	jsonResult(w, sanitizeExecutionForDisplay(*exec))
 }
 
 // @Summary      取消执行
@@ -1221,15 +1234,18 @@ func executeScriptNode(ctx context.Context, nd map[string]interface{}, env map[s
 	}
 
 	// 绑定了密码管理记录的入参在执行前解密注入，覆盖流程中填写的值。
-	if len(env) > 0 {
-		envAny := make(map[string]any, len(env))
-		for k, v := range env {
-			envAny[k] = v
-		}
-		envAny = handlers.ApplyPasswordBindings(ctx, scriptID, envAny)
-		for k, v := range envAny {
-			env[k] = fmt.Sprintf("%v", v)
-		}
+	// 不能以 len(env)>0 为前提：节点没配任何入参时 env 为空，
+	// 仍需要把绑定的密码注入成环境变量，否则脚本取到的是空值。
+	if env == nil {
+		env = map[string]string{}
+	}
+	envAny := make(map[string]any, len(env))
+	for k, v := range env {
+		envAny[k] = v
+	}
+	envAny = handlers.ApplyPasswordBindings(ctx, scriptID, envAny)
+	for k, v := range envAny {
+		env[k] = fmt.Sprintf("%v", v)
 	}
 
 	// 三方依赖：将「脚本+依赖」写入同一目录执行

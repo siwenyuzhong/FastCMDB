@@ -16,7 +16,20 @@ import (
 // 品牌图片上传目录（相对 cmdb-server 工作目录），对外通过
 // GET /api/brand-images/files/{filename} 访问。该读取接口刻意免鉴权：
 // 品牌 Logo / 站点图标要在登录页（未登录状态）即可显示。
-const brandImageUploadDir = "uploads/brand-images"
+// BrandImageDir 是品牌图片的持久化目录。默认取进程工作目录下的
+// uploads/brand-images；main.go 启动时会把它锚定到 local_config.yaml 所在目录，
+// 避免从不同工作目录启动服务时上传目录漂移、导致已上传图片 404。
+var BrandImageDir = "uploads/brand-images"
+
+// legacyBrandImageDir 是旧版本固定使用的相对目录，仅作为读取兜底。
+const legacyBrandImageDir = "uploads/brand-images"
+
+// SetBrandImageDir 设置品牌图片持久化目录（由 main.go 在加载配置后调用）。
+func SetBrandImageDir(dir string) {
+	if strings.TrimSpace(dir) != "" {
+		BrandImageDir = dir
+	}
+}
 
 // 品牌图片允许的后缀（与前端 getBrandLogo 的图片识别保持一致）。
 var brandImageAllowedExt = map[string]bool{
@@ -51,13 +64,13 @@ func UploadBrandImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := os.MkdirAll(brandImageUploadDir, 0755); err != nil {
+	if err := os.MkdirAll(BrandImageDir, 0755); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "创建上传目录失败"})
 		return
 	}
 	// 文件名只用时间戳 + 随机串 + 已校验的后缀，丢弃用户提供的原始文件名，避免路径穿越。
 	filename := fmt.Sprintf("%d-%d%s", time.Now().UnixMilli(), time.Now().UnixNano()%100000, ext)
-	dst, err := os.Create(filepath.Join(brandImageUploadDir, filename))
+	dst, err := os.Create(filepath.Join(BrandImageDir, filename))
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "保存文件失败"})
 		return
@@ -89,7 +102,7 @@ func ServeBrandImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	filePath := filepath.Join(brandImageUploadDir, filename)
+	filePath := filepath.Join(BrandImageDir, filename)
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
 		http.NotFound(w, r)
 		return

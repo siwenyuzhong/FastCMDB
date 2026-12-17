@@ -931,7 +931,7 @@ export default function ScriptDetail() {
                                     </button>
                                     )}
                                     <button className="btn" onClick={() => navigate('/scripts')}
-                                        style={{padding: '8px 20px', borderRadius: 6, fontSize: 14, cursor: 'pointer'}}>取消</button>
+                                        style={{padding: '8px 20px', borderRadius: 6, fontSize: 14, cursor: 'pointer', background: '#f59e0b', color: '#fff', border: 'none'}}>取消</button>
                                 </div>
                             </div>
                         </div>

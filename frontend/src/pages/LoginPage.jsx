@@ -2,7 +2,7 @@ import React, {useState, useCallback, useEffect} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {useAuth} from '../AuthContext';
 import {useTheme} from '../ThemeContext';
-import {getLoginPageBranding, getCmdbApiBase, isRegistrationEnabled, isArkLoginEnabled, getLoginMode} from '../config';
+import {getLoginPageBranding, getCmdbApiBase, isRegistrationEnabled, isArkLoginEnabled, getLoginMode, resolveBrandImageUrl} from '../config';
 import {api} from '../api';
 import Modal from '../components/Modal';
 import {useToast} from '../components/Toast';
@@ -34,7 +34,7 @@ export default function LoginPage() {
     const [loginTab, setLoginTab] = useState(showArk && !showNormal ? 'ark' : 'normal');
 
     const isImage = (val) => /\.(png|jpe?g|gif|svg|ico|webp|bmp)$/i.test(val);
-    const resolveImagePath = (val) => isImage(val) ? val.replace(/^\.\//, '/') : val;
+    const resolveImagePath = (val) => isImage(val) ? resolveBrandImageUrl(val) : val;
 
     useEffect(() => {
         const cmdbBase = getCmdbApiBase();
