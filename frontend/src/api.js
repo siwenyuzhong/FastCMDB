@@ -912,6 +912,8 @@ export const api = {
     listUserNotifications: () => request('/user-notifications'),
     markNotificationRead: (id) => request(`/user-notifications/${id}/read`, {method: 'PUT'}),
     getUnreadNotificationCount: () => request('/user-notifications/unread-count'),
+    // 关于平台：后端版本与更新日志
+    getSystemAbout: () => request('/system/about'),
     // ---- 意见反馈 ----
     listFeedbacks: (params = {}) => {
         const qs = new URLSearchParams();

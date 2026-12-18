@@ -6,6 +6,7 @@ import {api, getStoredAuthToken} from '../api';
 import {useToast} from './Toast';
 import {getCmdbApiBase, getBrandLogo, getBrandTitle, getNavigationbarStyle, getUserNavStyleCache, persistUserNavStyle} from '../config';
 import LaunchPad from './LaunchPad';
+import AboutPlatformModal from './AboutPlatformModal';
 import {FEEDBACK_TYPES} from '../constants';
 
 function formatTime(value) {
@@ -31,6 +32,7 @@ export default function TopBar() {
     const [permFeedback, setPermFeedback] = useState(false);
     const [showFeedback, setShowFeedback] = useState(false);
     const [showLaunchpad, setShowLaunchpad] = useState(false);
+    const [showAbout, setShowAbout] = useState(false);
     const notifRef = useRef(null);
     const userMenuRef = useRef(null);
     const dismissedIds = useRef(new Set());
@@ -352,6 +354,18 @@ export default function TopBar() {
                                 <i className="bi bi-sliders2"/>
                                 <span>配置管理</span>
                             </button>
+                            <div style={{borderTop: '1px solid var(--border-2)', margin: '4px 0'}}/>
+                            <button
+                                type="button"
+                                className="topbar-user-dropdown-item"
+                                onClick={() => {
+                                    setShowUserMenu(false);
+                                    setShowAbout(true);
+                                }}
+                            >
+                                <i className="bi bi-info-circle"/>
+                                <span>关于平台</span>
+                            </button>
                         </div>
                     </div>
                 )}
@@ -362,6 +376,7 @@ export default function TopBar() {
 
             {showFeedback && <FeedbackModal onClose={() => setShowFeedback(false)}/>}
             {showLaunchpad && <LaunchPad onClose={() => setShowLaunchpad(false)}/>}
+            {showAbout && <AboutPlatformModal onClose={() => setShowAbout(false)}/>}
         </div>
     );
 }

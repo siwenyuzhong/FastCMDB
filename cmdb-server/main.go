@@ -3132,6 +3132,9 @@ func main() {
 	// System Config (local_config.yaml in DB)
 	api.HandleFunc("/config/runtime", handlers.RuntimeConfig).Methods("GET")
 
+	// 关于平台：后端版本与更新日志（面向所有登录用户，仅需会话认证）
+	api.HandleFunc("/system/about", handlers.GetSystemAbout).Methods("GET")
+
 	// 配置管理页面：维护原配置文件中已支持动态化的配置键（THINK_MODEL 等，保存即生效）
 	api.HandleFunc("/system-configs", handlers.WithPermission(handlers.ListSystemConfigs, "system-config:read")).Methods("GET")
 	api.HandleFunc("/system-configs/{key}", handlers.WithPermission(handlers.UpdateSystemConfig, "system-config:update")).Methods("PUT")
