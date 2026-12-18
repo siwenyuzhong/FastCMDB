@@ -519,11 +519,9 @@ func GetUserModules(w http.ResponseWriter, r *http.Request) {
 	var err error
 
 	// system 为内部技术账号，始终可见全部启用模块；
-	// 管理员（首个 admin 用户或之后开通的管理员）默认按"管理员默认访问项"收敛，见下方分支。
-	var username string
-	DB.QueryRow(`SELECT username FROM users WHERE id = $1`, userID).Scan(&username)
-	isSystemUser := userID == "system"
-	isAdmin := isSystemUser || username == "admin" || IsAdmin(userID)
+	// 平台管理员（持有 platform:admin 权限点，不再按用户名/角色名认人）默认按"管理员默认访问项"收敛，见下方分支。
+	isSystemUser := userID == systemUserID
+	isAdmin := IsPlatformAdmin(r.Context(), userID)
 
 	// 是否已配置"新用户默认访问项"。未配置时保持旧行为：未绑定模块组的普通用户可见全部启用模块。
 	var defaultConfigured bool

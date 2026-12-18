@@ -80,19 +80,7 @@ func lookupUserID(r *http.Request) string {
 	return userID
 }
 
-func isAdmin(userID string) bool {
-	if userID == "" {
-		return false
-	}
-	var count int
-	DB.QueryRow(`SELECT COUNT(*) FROM roles r JOIN user_roles ur ON ur.role_id = r.id WHERE ur.user_id=$1 AND r.name='管理员'`, userID).Scan(&count)
-	if count > 0 {
-		return true
-	}
-	DB.QueryRow(`SELECT COUNT(*) FROM roles r JOIN user_group_roles ugr ON ugr.role_id = r.id JOIN user_group_members ugm ON ugm.group_id = ugr.group_id WHERE ugm.user_id=$1 AND r.name='管理员'`, userID).Scan(&count)
-	return count > 0
-}
-
+// hasPermission 工具编排自己的权限点查询（角色 / 组角色 / 直接授权，不含资源级授权）。
 func hasPermission(userID, permissionCode string) bool {
 	if userID == "" {
 		return false
@@ -117,7 +105,9 @@ func withPermission(handler http.HandlerFunc, permissionCode string) http.Handle
 			jsonError(w, "无权限执行此操作", http.StatusForbidden)
 			return
 		}
-		if isAdmin(userID) {
+		// 平台管理员放行统一走 handlers 的权限点判定（platform:admin），
+		// 不再在本包里另写一份「角色名 = 管理员」的查询。
+		if handlers.IsPlatformAdmin(r.Context(), userID) {
 			handler(w, r)
 			return
 		}

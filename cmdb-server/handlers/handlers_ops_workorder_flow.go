@@ -160,10 +160,11 @@ func getOpsWorkorder(ctx context.Context, id string) (*OpsWorkorder, error) {
 	return &o, nil
 }
 
-// isOpsWorkorderApprover 判断当前用户是否可审批：管理员恒可；
-// 配置了 cmdb_approver_usernames 白名单时须命中白名单（白名单为空 = 仅管理员）。
-func isOpsWorkorderApprover(userID, username string) bool {
-	if IsAdmin(userID) || username == "admin" {
+// isOpsWorkorderApprover 判断当前用户是否可审批：平台管理员（platform:admin 权限点）恒可；
+// 配置了 cmdb_approver_usernames 白名单时须命中白名单（白名单为空 = 仅平台管理员）。
+// 白名单是按用户名配置的运维口径，属于「显式配置的审批人名单」，与过去写死 username=="admin" 不是一回事。
+func isOpsWorkorderApprover(ctx context.Context, userID, username string) bool {
+	if IsPlatformAdmin(ctx, userID) {
 		return true
 	}
 	list := GetOpsWorkorderConfig().CmdbApproverList()
@@ -348,7 +349,7 @@ func ListOpsWorkorders(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "%"+q+"%")
 		idx++
 	}
-	if !isOpsWorkorderApprover(userID, username) {
+	if !isOpsWorkorderApprover(r.Context(), userID, username) {
 		where = append(where, fmt.Sprintf("applicant_id=$%d", idx))
 		args = append(args, userID)
 		idx++
@@ -399,7 +400,7 @@ func GetOpsWorkorder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 普通用户只能查看自己提交的工单（审批人/管理员不受限）。
-	if !isOpsWorkorderApprover(userID, username) && o.ApplicantID != userID {
+	if !isOpsWorkorderApprover(r.Context(), userID, username) && o.ApplicantID != userID {
 		JsonError(w, "无权查看该工单", http.StatusForbidden)
 		return
 	}
@@ -422,9 +423,9 @@ func GetOpsWorkorder(w http.ResponseWriter, r *http.Request) {
 	JsonOK(w, map[string]any{
 		"workorder":   o,
 		"logs":        logs,
-		"can_approve": o.Status == OpsWOStatusPending && isOpsWorkorderApprover(userID, username),
+		"can_approve": o.Status == OpsWOStatusPending && isOpsWorkorderApprover(r.Context(), userID, username),
 		"can_cancel":  o.Status == OpsWOStatusPending && o.ApplicantID == userID,
-		"can_retry":   (o.Status == OpsWOStatusFailed || o.Status == OpsWOStatusApproved) && isOpsWorkorderApprover(userID, username),
+		"can_retry":   (o.Status == OpsWOStatusFailed || o.Status == OpsWOStatusApproved) && isOpsWorkorderApprover(r.Context(), userID, username),
 	})
 }
 
@@ -439,7 +440,7 @@ func GetOpsWorkorder(w http.ResponseWriter, r *http.Request) {
 // @Router       /ops-workorders/{id}/review [post]
 func ReviewOpsWorkorder(w http.ResponseWriter, r *http.Request) {
 	userID, username := GetUserID(r), GetUsername(r)
-	if !isOpsWorkorderApprover(userID, username) {
+	if !isOpsWorkorderApprover(r.Context(), userID, username) {
 		JsonError(w, "您没有运维工单审批权限（可在配置管理的 OPS_WORKORDER 中设置 cmdb_approver_usernames）", http.StatusForbidden)
 		return
 	}
@@ -516,8 +517,8 @@ func CancelOpsWorkorder(w http.ResponseWriter, r *http.Request) {
 		JsonError(w, "工单不存在", http.StatusNotFound)
 		return
 	}
-	if o.ApplicantID != userID && !IsAdmin(userID) {
-		JsonError(w, "只有申请人或管理员可以撤回工单", http.StatusForbidden)
+	if o.ApplicantID != userID && !IsPlatformAdmin(ctx, userID) {
+		JsonError(w, "只有申请人或平台管理员可以撤回工单", http.StatusForbidden)
 		return
 	}
 	res, err := DB.ExecContext(ctx, `
@@ -537,7 +538,7 @@ func CancelOpsWorkorder(w http.ResponseWriter, r *http.Request) {
 // RetryOpsWorkorder POST /api/ops-workorders/{id}/retry 对执行失败/待执行的已审批工单重试。
 func RetryOpsWorkorder(w http.ResponseWriter, r *http.Request) {
 	userID, username := GetUserID(r), GetUsername(r)
-	if !isOpsWorkorderApprover(userID, username) {
+	if !isOpsWorkorderApprover(r.Context(), userID, username) {
 		JsonError(w, "您没有运维工单审批权限", http.StatusForbidden)
 		return
 	}

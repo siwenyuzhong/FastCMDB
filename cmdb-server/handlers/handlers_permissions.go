@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/lib/pq"
 )
 
 type Permission struct {
@@ -68,6 +70,7 @@ var resourceTypeGroupNames = map[string]string{
 	"scheduler":           "任务调度",
 	"command-suggest":     "命令建议",
 	"platform-feature":    "功能配置",
+	"platform":            "平台管理",
 	"ops-workorder":       "运维工单",
 	"permission":          "权限管理",
 	"user":                "用户管理",
@@ -540,8 +543,10 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 // @Router       /users/{id} [delete]
 func DeleteUser(w http.ResponseWriter, r *http.Request) {
 	userID := mux.Vars(r)["id"]
-	if userID == "admin" || userID == "system" {
-		JsonError(w, "不能删除系统用户", 400)
+	// 内置账号（system 内部技术账号、admin 初始超管）不参与删除。
+	// 旧写法是 id=="admin"，而 admin 的 id 是播种出来的 uuid，条件从不成立，内置超管其实一直可被删掉。
+	if IsBuiltinAccount(r.Context(), userID) {
+		JsonError(w, "内置账号（system / admin）不能删除", 400)
 		return
 	}
 	// 查询用户名，供脚本改名时作来源标记
@@ -672,8 +677,9 @@ func ChangePassword(w http.ResponseWriter, r *http.Request) {
 // @Router       /users/{id}/disable [patch]
 func ToggleUserDisabled(w http.ResponseWriter, r *http.Request) {
 	userID := mux.Vars(r)["id"]
-	if userID == "admin" || userID == "system" {
-		JsonError(w, "不能禁用系统用户", 400)
+	// 内置账号不可禁用（同删除：判定按库里的真实用户名，不再用从不成立的 id=="admin"）
+	if IsBuiltinAccount(r.Context(), userID) {
+		JsonError(w, "内置账号（system / admin）不能禁用", 400)
 		return
 	}
 	var body struct {
@@ -1524,7 +1530,9 @@ func CreateResourcePermission(w http.ResponseWriter, r *http.Request) {
 
 // BuildDataScopeCondition generates SQL condition fragment and arguments for model instance filtering
 func BuildDataScopeCondition(ctx context.Context, userID, username, modelID string, currentArgIdx int) (conditionSQL string, addedArgs []any, nextArgIdx int) {
-	if userID == "" || userID == "system" || username == "admin" || IsAdmin(userID) {
+	// 数据范围豁免只看权限点：平台管理员（platform:admin）或「查看全部模型数据」（model-instance:read-all）
+	// 不受数据范围策略/实例授权限制。过去这里是 username=="admin" 或角色名「管理员」。
+	if userID == "" || userID == systemUserID || IsPlatformAdmin(ctx, userID) || HasRolePermission(userID, PermInstanceReadAll) {
 		return "", nil, currentArgIdx
 	}
 
@@ -1944,7 +1952,6 @@ func DeleteResourcePermission(w http.ResponseWriter, r *http.Request) {
 // @Router       /check-permission [get]
 func CheckPermission(w http.ResponseWriter, r *http.Request) {
 	userID := GetUserID(r)
-	username := GetUsername(r)
 	resourceType := r.URL.Query().Get("resource_type")
 	resourceID := r.URL.Query().Get("resource_id")
 	permission := r.URL.Query().Get("permission")
@@ -1954,9 +1961,10 @@ func CheckPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Admin bypass
-	if userID == "system" || username == "admin" || IsAdmin(userID) {
-		JsonOK(w, map[string]any{"allowed": true, "source": "admin_bypass"})
+	// 平台管理员放行：口径是 platform:admin 权限点（或内部技术账号 system），不再是用户名/角色名。
+	// 未勾选时按下面的正常链路判定，前端拿到的是真实来源（resource_allow / role_permission）。
+	if IsPlatformAdmin(r.Context(), userID) {
+		JsonOK(w, map[string]any{"allowed": true, "source": "platform_admin"})
 		return
 	}
 
@@ -2070,30 +2078,6 @@ func HasPermission(userID, permissionCode string) bool {
 	return count > 0
 }
 
-func HasRole(userID, roleName string) bool {
-	if userID == "" {
-		return false
-	}
-	var count int
-	// Check direct roles
-	DB.QueryRow(`
-		SELECT COUNT(*) FROM roles r
-		JOIN user_roles ur ON ur.role_id = r.id
-		WHERE ur.user_id=$1 AND r.name=$2
-	`, userID, roleName).Scan(&count)
-	if count > 0 {
-		return true
-	}
-	// Check group roles
-	DB.QueryRow(`
-		SELECT COUNT(*) FROM roles r
-		JOIN user_group_roles ugr ON ugr.role_id = r.id
-		JOIN user_group_members ugm ON ugm.group_id = ugr.group_id
-		WHERE ugm.user_id=$1 AND r.name=$2
-	`, userID, roleName).Scan(&count)
-	return count > 0
-}
-
 // HasRolePermission 检查基于角色/组角色/直接授权的权限点，不含资源级授权（resource_permissions）
 func HasRolePermission(userID, permissionCode string) bool {
 	if userID == "" {
@@ -2130,16 +2114,181 @@ func HasRolePermission(userID, permissionCode string) bool {
 	return count > 0
 }
 
-func IsAdmin(userID string) bool {
-	return HasRole(userID, "管理员")
+// 平台管理类权限点：把「能不能做超出自己归属/自己数据范围的操作」写成可勾选的权限点，
+// 而不是写死在身份上。
+//
+// 历史上这类放行写死在身份上——username=="admin" 或角色名字面量「管理员」（IsAdmin）——带来三个问题：
+//  1. 内置 admin 只是恰好第一个建号的管理员，用户名不是权限，改名/换内置账号后管理能力凭空消失；
+//  2. 其它角色即便勾满 model:create/read/update/delete、script:* 全套权限点，也永远改不动 admin 建的资源；
+//  3. 判定散落在各 handler 里，「谁是管理员」没有唯一口径。
+//
+// 改成权限点后，能不能跨归属操作完全由「权限管理」里的勾选决定；内置「管理员」角色在启动时
+// 由 SeedAdminRole 授予全部权限点，因此天然包含这些新权限点，行为不回退。
+const (
+	PermModelUpdateAll  = "model:update-all"
+	PermModelDeleteAll  = "model:delete-all"
+	PermScriptReadAll   = "script:read-all"
+	PermScriptUpdateAll = "script:update-all"
+	PermScriptDeleteAll = "script:delete-all"
+	// PermPlatformAdmin 平台管理员：整套「超出自己归属/自己数据范围」放行的总开关，
+	// 替代过去写死的 username=="admin" 与角色名「管理员」。勾选后等价于旧意义上的管理员：
+	// 路由权限校验直接放行、导航按「管理员默认访问项」显示、模型数据不受数据范围策略收敛。
+	PermPlatformAdmin = "platform:admin"
+	// PermInstanceReadAll 查看全部模型数据：不受「数据范围策略 / 实例授权」限制，
+	// 用于给「数据管理员」这类角色只放开查看范围、不给平台管理能力。
+	PermInstanceReadAll = "model-instance:read-all"
+)
+
+// systemUserID 是 seedAdminUser 播种的内部技术账号 id：脚本/MCP/无会话调用用它带 X-User-ID。
+// 它是系统自身的账号而不是某个人的用户名，因此保留为固定的内部身份豁免。
+const systemUserID = "system"
+
+// BuiltinAdminUserID 是首次启动播种的内置超管账号 id（固定值，便于跨库识别同一个账号）。
+const BuiltinAdminUserID = "00000000-0000-0000-0000-000000000001"
+
+// builtinUsernames 内置账号：不是某个人的用户名特权，而是系统自身的账号，
+// 不参与删除与禁用（admin 为初始超管，system 为内部技术账号）。
+var builtinUsernames = map[string]bool{"admin": true, "system": true}
+
+// IsBuiltinAccount 按库里的真实用户名识别内置账号（账号保护，不是权限放行）。
+// 历史写法是 userID == "admin"，而 admin 的 id 是播种的 uuid（BuiltinAdminUserID），条件从不成立，
+// 内置超管其实一直可被删除/禁用。
+func IsBuiltinAccount(ctx context.Context, userID string) bool {
+	if userID == "" {
+		return false
+	}
+	if userID == systemUserID || userID == BuiltinAdminUserID {
+		return true
+	}
+	var username string
+	if err := DB.QueryRowContext(ctx, `SELECT username FROM users WHERE id=$1`, userID).Scan(&username); err != nil {
+		return false
+	}
+	return builtinUsernames[username]
+}
+
+// IsPlatformAdmin 平台管理员判定：唯一口径是 platform:admin 权限点（角色/用户组/直接授权），
+// 外加内部技术账号 system。不再看用户名，也不再看角色名字面量——用户名和角色名都能被改，
+// 一旦改动旧判定会让管理能力凭空消失，也让「谁能当管理员」这件事无法在权限管理里表达。
+// 内置「管理员」角色由 SeedAdminRole 在每次启动时授满全部权限点，因此老部署行为不回退，
+// 误回收权限点也能靠重启自愈。
+//
+// 与 HasRolePermission 等价，但合成一条查询：WithPermission 每个请求都会走这里，
+// 三条串行查询等于给所有接口凭空加两次往返。
+// 这里刻意不查 resource_permissions：把 platform:admin 授权到单个资源上不应变成全局能力。
+func IsPlatformAdmin(ctx context.Context, userID string) bool {
+	if userID == "" {
+		return false
+	}
+	if userID == systemUserID {
+		return true
+	}
+	var exists int
+	err := DB.QueryRowContext(ctx, `
+		SELECT 1 FROM permissions p
+		WHERE p.code = $2
+		  AND (
+		      EXISTS (SELECT 1 FROM role_permissions rp JOIN user_roles ur ON ur.role_id = rp.role_id
+		              WHERE rp.permission_id = p.id AND ur.user_id = $1)
+		   OR EXISTS (SELECT 1 FROM role_permissions rp
+		              JOIN user_group_roles ugr ON ugr.role_id = rp.role_id
+		              JOIN user_group_members ugm ON ugm.group_id = ugr.group_id
+		              WHERE rp.permission_id = p.id AND ugm.user_id = $1)
+		   OR EXISTS (SELECT 1 FROM user_direct_permissions udp
+		              WHERE udp.permission_id = p.id AND udp.user_id = $1)
+		  )
+		LIMIT 1`, userID, PermPlatformAdmin).Scan(&exists)
+	return err == nil && exists == 1
+}
+
+// resourcePermissionCodeVariants 资源级授权里代表「该操作」的几种权限码写法：
+// 完整码（model:update）、裸动作（update）、通配（*）——与 BuildDataScopeCondition 的口径保持一致。
+func resourcePermissionCodeVariants(actionCode string) []string {
+	codes := []string{actionCode, "*"}
+	if i := strings.LastIndex(actionCode, ":"); i >= 0 {
+		if action := strings.TrimSpace(actionCode[i+1:]); action != "" {
+			codes = append(codes, action)
+		}
+	}
+	return codes
+}
+
+// crossOwnerAccessAllowed 跨归属判定的纯逻辑：显式拒绝优先，其次看单资源授权与跨归属权限点。
+func crossOwnerAccessAllowed(denyExists, allowExists, hasManageAllPermission bool) bool {
+	if denyExists {
+		return false
+	}
+	return allowExists || hasManageAllPermission
+}
+
+// resourceIDsWithWildcard 组装资源级授权的查询条件：始终带上 '*'（对该类型全部资源生效），
+// 再补上该资源的各个标识（如模型的定义 uuid 与业务 model_id），去空白、去重、保持顺序。
+func resourceIDsWithWildcard(resourceIDs []string) []string {
+	ids := []string{"*"}
+	seen := map[string]bool{"*": true}
+	for _, id := range resourceIDs {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// countResourceGrants 一条 SQL 同时统计用户在指定资源上的 allow / deny 资源级授权条数。
+// resourceIDs 任一命中即可，其中 '*' 表示对该类型全部资源生效；主体覆盖本人、所在用户组、
+// 所在角色（含用户组绑定的角色），以及 user_id 留空（对所有用户生效）的条目。
+func countResourceGrants(ctx context.Context, resourceType string, resourceIDs []string, codes []string, userID string) (allowCount, denyCount int, err error) {
+	err = DB.QueryRowContext(ctx, `
+		SELECT COUNT(*) FILTER (WHERE effect='allow'), COUNT(*) FILTER (WHERE effect='deny')
+		FROM resource_permissions
+		WHERE resource_type=$1 AND resource_id = ANY($2) AND effect IN ('allow','deny')
+		  AND permission_code = ANY($3)
+		  AND (
+			      user_id=$4 OR user_id=''
+			   OR group_id IN (SELECT group_id FROM user_group_members WHERE user_id=$4)
+			   OR role_id IN (SELECT role_id FROM user_roles WHERE user_id=$4)
+			   OR role_id IN (
+			          SELECT ugr.role_id FROM user_group_roles ugr
+			          JOIN user_group_members ugm ON ugm.group_id = ugr.group_id
+			          WHERE ugm.user_id=$4
+			       )
+		  )
+	`, resourceType, pq.Array(resourceIDs), pq.Array(codes), userID).Scan(&allowCount, &denyCount)
+	return allowCount, denyCount, err
+}
+
+// CanManageOthersResource 判断用户能否操作「不是自己创建的」资源（编辑/删除，或读取他人资源）。
+// 判定只看权限体系，不看用户名也不看角色名：
+//  1. 该资源上的显式拒绝（effect='deny'）优先，即便有跨归属权限点也不放行；
+//  2. 该资源上的显式授权（effect='allow'）：把单个模型/脚本授权给某用户、某用户组或某角色；
+//  3. 跨归属管理权限点（manageAllCode，如 model:update-all）。
+//
+// 归属者本人的操作由调用方判断（owner == userID 直接放行），本函数不重复处理。
+// resourceIDs 传该资源的全部标识（如模型的定义 uuid 与业务 model_id），任一被授权即生效；
+// 不传时只按「权限点 + 该类型的通配资源授权」判定，适合批量场景只判一次。
+func CanManageOthersResource(ctx context.Context, userID, resourceType, actionCode, manageAllCode string, resourceIDs ...string) bool {
+	if userID == "" || resourceType == "" || actionCode == "" {
+		return false
+	}
+	// 跨归属权限点只看角色/用户组/直接授权，不含资源级授权：
+	// 否则给单个模型授权 model:update-all 会被 HasPermission 当成全局能力，放大成能改所有模型。
+	hasManageAll := manageAllCode != "" && HasRolePermission(userID, manageAllCode)
+	allowCount, denyCount, err := countResourceGrants(ctx, resourceType, resourceIDsWithWildcard(resourceIDs), resourcePermissionCodeVariants(actionCode), userID)
+	if err != nil {
+		// 资源级授权查不到时退回权限点判定，不能因为一条查询失败就把有权限的管理员挡在门外。
+		log.Printf("[权限] 读取资源级授权失败（%s %v %s）：%v", resourceType, resourceIDs, actionCode, err)
+		return hasManageAll
+	}
+	return crossOwnerAccessAllowed(denyCount > 0, allowCount > 0, hasManageAll)
 }
 
 func WithPermission(handler http.HandlerFunc, permissionCode string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID := GetUserID(r)
-		username := GetUsername(r)
-		// system / admin user bypass permission check
-		if userID == "system" || username == "admin" || IsAdmin(userID) {
+		// 平台管理员（platform:admin 权限点，含内部技术账号 system）放行；
+		// 其余人必须真的持有该权限点，用户名与角色名不再参与判定。
+		if IsPlatformAdmin(r.Context(), userID) {
 			handler(w, r)
 			return
 		}
@@ -2156,8 +2305,7 @@ func WithPermission(handler http.HandlerFunc, permissionCode string) http.Handle
 func WithAnyPermission(handler http.HandlerFunc, permissionCodes ...string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID := GetUserID(r)
-		username := GetUsername(r)
-		if userID == "system" || username == "admin" || IsAdmin(userID) {
+		if IsPlatformAdmin(r.Context(), userID) {
 			handler(w, r)
 			return
 		}
@@ -2186,6 +2334,8 @@ func SeedDefaultPermissions() {
 		{"model:read", "查看模型", "查看模型配置", "model", "read"},
 		{"model:update", "更新模型", "编辑修改模型配置", "model", "update"},
 		{"model:delete", "删除模型", "删除模型配置", "model", "delete"},
+		{PermModelUpdateAll, "跨归属编辑模型", "编辑他人创建的模型配置；未勾选时只能编辑自己创建的模型", "model", "update-all"},
+		{PermModelDeleteAll, "跨归属删除模型", "删除他人创建的模型配置；未勾选时只能删除自己创建的模型", "model", "delete-all"},
 		{"model-instance:create", "创建模型数据", "创建模型实例数据", "model-instance", "create"},
 		{"model-instance:read", "查看模型数据", "查看模型实例数据", "model-instance", "read"},
 		{"model-instance:update", "更新模型数据", "编辑修改模型实例数据", "model-instance", "update"},
@@ -2193,6 +2343,7 @@ func SeedDefaultPermissions() {
 		{"model-instance:export", "导出模型数据", "导出模型实例数据到Excel", "model-instance", "export"},
 		{"model-instance:export-template", "导出导入模版", "导出模型数据导入Excel模版", "model-instance", "export-template"},
 		{"model-instance:import", "导入模型数据", "从Excel文件导入模型实例数据", "model-instance", "import"},
+		{PermInstanceReadAll, "查看全部模型数据", "查看模型数据时不受「数据范围策略/实例授权」限制，可看到全部实例；不含平台管理能力", "model-instance", "read-all"},
 		{"instance-changes:read", "查看变更审计", "查看模型实例的创建/修改/删除变更记录（变更审计页面）", "instance-changes", "read"},
 		{"instance-changes:delete", "删除变更审计", "批量删除模型实例的变更审计记录", "instance-changes", "delete"},
 		{"vc:read", "查看VC数据", "查看VC管理中的实例、详情与告警", "vc", "read"},
@@ -2207,6 +2358,9 @@ func SeedDefaultPermissions() {
 		{"script:read", "查看脚本", "查看脚本详情和代码", "script", "read"},
 		{"script:update", "更新脚本", "编辑修改脚本", "script", "update"},
 		{"script:delete", "删除脚本", "删除工具脚本", "script", "delete"},
+		{PermScriptReadAll, "跨归属查看工具", "查看/导出他人创建的脚本详情与代码；未勾选时只能查看自己的与内置工具", "script", "read-all"},
+		{PermScriptUpdateAll, "跨归属编辑工具", "编辑他人创建的脚本（含内容、三方依赖、调试状态、隐藏开关）；未勾选时只能编辑自己创建的脚本", "script", "update-all"},
+		{PermScriptDeleteAll, "跨归属删除工具", "删除他人创建的脚本；未勾选时只能删除自己创建的脚本", "script", "delete-all"},
 		{"script:ai-generate", "AI生成脚本", "使用AI一键生成脚本", "script", "ai-generate"},
 		{"password:read", "查看密码", "查看密码管理中的密码名称（不返回密码明文）", "password", "read"},
 		{"password:create", "新建密码", "在密码管理中新建密码", "password", "create"},
@@ -2218,6 +2372,7 @@ func SeedDefaultPermissions() {
 		{"task:delete", "删除任务", "删除定时任务", "task", "delete"},
 		{"task:execute", "执行任务", "手动触发任务执行", "task", "execute"},
 		{"platform-feature:read", "查看功能配置", "查看平台功能配置项", "platform-feature", "read"},
+		{PermPlatformAdmin, "平台管理员", "跨归属编辑/删除任意模型与工具、查看全部模型数据、进入管理员默认访问项，等价于旧意义上的超级管理员", "platform", "admin"},
 		{"platform-feature:update", "更新功能配置", "修改平台功能配置项", "platform-feature", "update"},
 		{"system-config:read", "查看系统配置", "在配置管理页面查看 THINK_MODEL、登录页品牌、通知方式等系统配置", "system-config", "read"},
 		{"system-config:update", "维护系统配置", "在配置管理页面修改或恢复配置文件级别的系统配置", "system-config", "update"},
@@ -2292,7 +2447,7 @@ func SeedDefaultPermissions() {
 		{"module-management:manage-users", "管理模块组用户", "管理功能模块组的用户绑定", "module-management", "manage-users"},
 		{"module-management:manage-user-groups", "管理模块组用户组", "管理功能模块组的用户组绑定", "module-management", "manage-user-groups"},
 		{"module-management:default-access", "配置新用户默认访问项", "配置新用户第一次登录时默认可见的功能模块", "module-management", "default-access"},
-		{"module-management:admin-default-access", "配置管理员默认访问项", "配置未绑定模块组的管理员用户（首个 admin 及之后开通的管理员）默认可见的功能模块", "module-management", "admin-default-access"},
+		{"module-management:admin-default-access", "配置管理员默认访问项", "配置未绑定模块组的平台管理员（持有 platform:admin 权限点）默认可见的功能模块", "module-management", "admin-default-access"},
 		{"nav-management:read", "查看导航栏分类", "查看导航栏分类和模块配置", "nav-management", "read"},
 		{"nav-management:create", "新建导航栏分类", "创建新的导航栏分类", "nav-management", "create"},
 		{"nav-management:update", "编辑导航栏分类", "编辑修改导航栏分类", "nav-management", "update"},

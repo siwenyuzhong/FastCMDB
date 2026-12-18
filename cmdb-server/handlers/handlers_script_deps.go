@@ -25,7 +25,8 @@ func scriptDepsRaw(ctx context.Context, scriptID string) string {
 	return raw
 }
 
-// checkScriptWriteAccess 校验当前用户是否可修改该脚本（admin 或 owner，system 脚本除外）。
+// checkScriptWriteAccess 校验当前用户是否可修改该脚本（owner 或有跨归属编辑权限，system 内置脚本除外）。
+// 判定只看权限点（script:update-all / 对该脚本的资源级授权），不再看用户名与角色名。
 func checkScriptWriteAccess(ctx context.Context, scriptID, userID string) error {
 	var owner string
 	err := DB.QueryRowContext(ctx, `SELECT user_id FROM scripts WHERE id=$1`, scriptID).Scan(&owner)
@@ -35,8 +36,11 @@ func checkScriptWriteAccess(ctx context.Context, scriptID, userID string) error 
 	if owner == "system" {
 		return fmt.Errorf("内置工具不可修改")
 	}
-	if owner != userID && !IsAdmin(userID) {
-		return fmt.Errorf("无权操作该脚本")
+	if owner == userID {
+		return nil
+	}
+	if !CanManageOthersResource(ctx, userID, "script", "script:update", PermScriptUpdateAll, scriptID) {
+		return fmt.Errorf("无权操作该脚本：如需编辑他人创建的工具，请在「权限管理」勾选「跨归属编辑工具」（script:update-all）或单独授权该工具")
 	}
 	return nil
 }

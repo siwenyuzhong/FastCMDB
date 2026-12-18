@@ -1024,7 +1024,7 @@ export default function ModuleManagement() {
                         })
                     ) : (
                         renderAccessPanel({
-                            description: '配置未绑定模块组的管理员用户统一看到的左侧导航栏功能项。首次 admin 用户及之后开通的管理员用户，默认都访问此处勾选的内容；如果想访问别的模块，在这里添加即可。若某个管理员用户已在「模块组管理」中配置了模块组，则该管理员用户只显示其所在模块组的配置项，不受此处影响。',
+                            description: '配置未绑定模块组的平台管理员统一看到的左侧导航栏功能项。是否算「平台管理员」由权限点 platform:admin 决定（在「权限管理」里给角色/用户组勾选「平台管理员」即可），不再按用户名或角色名认人；如果想访问别的模块，在这里添加即可。若该平台管理员已在「模块组管理」中配置了模块组，则只显示其所在模块组的配置项，不受此处影响。',
                             draft: adminDraft,
                             setDraft: setAdminDraft,
                             lockedKeys: ADMIN_LOCKED_MODULE_KEYS,

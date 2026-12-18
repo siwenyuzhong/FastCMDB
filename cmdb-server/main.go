@@ -1728,7 +1728,7 @@ func seedAdminUser() {
 	var count int
 	handlers.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count)
 	if count == 0 {
-		adminID := "00000000-0000-0000-0000-000000000001"
+		adminID := handlers.BuiltinAdminUserID
 		// 不再使用硬编码口令：首次启动随机生成，只在这里打印一次，由管理员改掉。
 		initialPassword := handlers.GenerateInitialAdminPassword()
 		hashed := handlers.HashPassword(initialPassword)

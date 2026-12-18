@@ -1302,11 +1302,14 @@ func UpdateModelSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	// 与删除一致：归属校验放应用层，owner 或管理员可以保存。
+	// 与删除一致：归属校验放应用层，owner 或有跨归属权限的人可以保存。
 	// 把 user_id 写进 WHERE 会让管理员改不动别人建的模型，表面上是「归属异常」。
-	if existing.UserID != userID && !IsAdmin(userID) {
-		log.Printf("[模型配置] 无权保存：模型 id=%s 的 user_id=%q，当前登录用户 %q", id, existing.UserID, userID)
-		JsonError(w, "只能编辑自己创建的模型（如需操作他人模型请联系管理员）", 403)
+	// 跨归属放行只看权限点（model:update-all，或「资源权限」里对该模型的显式授权），
+	// 不再看用户名 username=="admin" 或角色名「管理员」：admin 只是恰好第一个建号的管理员，
+	// 用户名不是权限；其它授满 model:* 权限点的角色此前永远改不动 admin 建的模型。
+	if existing.UserID != userID && !CanManageOthersResource(ctx, userID, "model", "model:update", PermModelUpdateAll, id, existing.ModelID, modelID) {
+		log.Printf("[模型配置] 无权跨归属保存：模型 id=%s 的 user_id=%q，当前登录用户 %q，缺少权限点 %s", id, existing.UserID, userID, PermModelUpdateAll)
+		JsonError(w, "只能编辑自己创建的模型：如需编辑他人创建的模型，请在「权限管理」为所属角色勾选「跨归属编辑模型」（model:update-all），或单独授权该模型", 403)
 		return
 	}
 
@@ -1509,13 +1512,14 @@ func DeleteModelSetting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 归属校验放在应用层，而不是把 user_id 焊进 WHERE：管理员有 model:* 权限却删不掉别人建的模型，
+	// 归属校验放在应用层，而不是把 user_id 焊进 WHERE：有 model:delete 权限的管理员却删不掉别人建的模型，
 	// 报「归属用户与当前登录用户不一致」对管理员毫无意义——他本来就没有「自己的模型」这个概念。
-	// 与脚本模块 checkScriptWriteAccess 的口径保持一致：owner 或管理员可以操作。
+	// 跨归属放行只看权限点（model:delete-all，或对该模型的显式授权），不再看用户名/角色名，
+	// 与脚本模块 checkScriptWriteAccess 的口径保持一致：owner 或有跨归属权限的人可以操作。
 	// 必须排在所有写操作之前，否则会先改动其它模型的反向字段再被拒。
-	if modelSetting.UserID != userID && !IsAdmin(userID) {
-		log.Printf("[模型删除] 无权删除：模型 id=%s 的 user_id=%q，当前登录用户 %q", id, modelSetting.UserID, userID)
-		JsonError(w, "只能删除自己创建的模型（如需操作他人模型请联系管理员）", 403)
+	if modelSetting.UserID != userID && !CanManageOthersResource(ctx, userID, "model", "model:delete", PermModelDeleteAll, id, modelSetting.ModelID) {
+		log.Printf("[模型删除] 无权跨归属删除：模型 id=%s 的 user_id=%q，当前登录用户 %q，缺少权限点 %s", id, modelSetting.UserID, userID, PermModelDeleteAll)
+		JsonError(w, "只能删除自己创建的模型：如需删除他人创建的模型，请在「权限管理」为所属角色勾选「跨归属删除模型」（model:delete-all），或单独授权该模型", 403)
 		return
 	}
 

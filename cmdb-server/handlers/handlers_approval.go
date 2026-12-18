@@ -65,8 +65,8 @@ func ListApprovals(w http.ResponseWriter, r *http.Request) {
 	args := []any{}
 	argIdx := 1
 
-	// Non-admin users can only see approvals they submitted or are assigned to approve
-	isAdmin := IsAdmin(userID)
+	// 非平台管理员只能看到自己提交或自己被指派为审批人的记录
+	isAdmin := IsPlatformAdmin(ctx, userID)
 	if !isAdmin {
 		where = append(where, fmt.Sprintf("(ma.user_id=$%d OR ma.id IN (SELECT reference_id FROM user_notifications WHERE user_id=$%d AND type='approval_request'))", argIdx, argIdx+1))
 		args = append(args, userID, userID)
@@ -208,7 +208,7 @@ func UpdateApproval(w http.ResponseWriter, r *http.Request) {
 		model, mErr := getModelSettingByID(ctx, a.ModelDefinitionID)
 		if mErr == nil {
 			usrID := GetUserID(r)
-			if !IsAdmin(usrID) {
+			if !IsPlatformAdmin(ctx, usrID) {
 				var approverIDs []string
 				json.Unmarshal(model.ApproverIDs, &approverIDs)
 				allowed := false
@@ -297,7 +297,7 @@ func ApproveInstance(w http.ResponseWriter, r *http.Request) {
 	// Check approver permission
 	userID := GetUserID(r)
 	ctx = withCascadeAudit(ctx, cascadeAuditInfo{UserID: userID, Username: username, Source: "relation_cascade"})
-	if !IsAdmin(userID) {
+	if !IsPlatformAdmin(ctx, userID) {
 		var approverIDs []string
 		json.Unmarshal(model.ApproverIDs, &approverIDs)
 		allowed := false

@@ -93,7 +93,8 @@ func GetScript(w http.ResponseWriter, r *http.Request) {
 	id := mux.Vars(r)["id"]
 	var s Script
 	var err error
-	if IsAdmin(userID) {
+	// 能否读他人创建的脚本：只看权限（script:read-all 或对该脚本的资源级授权），不看用户名/角色名。
+	if CanManageOthersResource(r.Context(), userID, "script", "script:read", PermScriptReadAll, id) {
 		err = DB.QueryRowContext(r.Context(), `SELECT s.id, s.user_id, COALESCE(u.username, ''), s.name, s.type, s.content, s.description, s.category, COALESCE(s.input_params,'[]'), COALESCE(s.output_params,'[]'), s.debug_status, s.is_hidden, COALESCE(s.deps,'[]'), s.created_at, s.updated_at FROM scripts s LEFT JOIN users u ON s.user_id = u.id WHERE s.id=$1`, id).Scan(&s.ID, &s.UserID, &s.Username, &s.Name, &s.Type, &s.Content, &s.Description, &s.Category, &s.InputParams, &s.OutputParams, &s.DebugStatus, &s.IsHidden, &s.Deps, &s.CreatedAt, &s.UpdatedAt)
 	} else {
 		// 内置资产（user_id='system'）与列表页一致，允许所有有 script:read 权限的用户查看，
@@ -199,6 +200,10 @@ func UpdateScript(w http.ResponseWriter, r *http.Request) {
 		JsonError(w, "not found", 404)
 		return
 	}
+	// 跨归属编辑判定（只看权限：script:update-all 或对该脚本的资源级授权）；
+	// 内置工具与「改他人脚本」两条拦截都复用它，避免同一请求重复查权限。
+	// 自己的脚本直接放行（内置 system 资产仍走权限判定，与历史行为一致），不必再查一遍授权表。
+	canManageScript := (owner != "system" && owner == userID) || CanManageOthersResource(r.Context(), userID, "script", "script:update", PermScriptUpdateAll, id)
 	hiddenOnly := body.IsHidden != nil && body.Name == nil && body.Type == nil && body.Content == nil &&
 		body.Description == nil && body.Category == nil && body.InputParams == nil && body.OutputParams == nil
 	// 只有会影响执行结果的字段变更才需要把调试状态打回「未通过」，
@@ -208,14 +213,14 @@ func UpdateScript(w http.ResponseWriter, r *http.Request) {
 	builtinInspection := owner == "system" && ownerCategory == BuiltinInspectionCategory
 	allowHiddenOnly := builtinInspection && hiddenOnly
 	if owner == "system" {
-		// 其它内置资产（如用户删除后转移给 system 的脚本）仍只有管理员可改。
+		// 其它内置资产（如用户删除后转移给 system 的脚本）仍只有具备跨归属编辑权限的人可改。
 		if !builtinInspection {
-			if !IsAdmin(userID) {
-				JsonError(w, "内置工具不可修改", 403)
+			if !canManageScript {
+				JsonError(w, "内置工具不可修改（如需维护内置工具请分配「跨归属编辑工具」权限）", 403)
 				return
 			}
 		} else if !hiddenOnly {
-			// 内置巡检工具：管理员也一样，只允许切换「是否隐藏脚本」。
+			// 内置巡检工具：任何人（含管理员）都只允许切换「是否隐藏脚本」。
 			JsonError(w, "内置巡检工具仅支持修改「是否隐藏脚本」", 400)
 			return
 		}
@@ -279,8 +284,8 @@ func UpdateScript(w http.ResponseWriter, r *http.Request) {
 	for _, s := range sets {
 		q += ", " + s
 	}
-	// admin、以及「内置巡检工具仅改隐藏状态」两种场景按 id 更新；其余情况仍限定只能改自己的脚本。
-	byIDOnly := IsAdmin(userID) || allowHiddenOnly
+	// 具备跨归属编辑权限、以及「内置巡检工具仅改隐藏状态」两种场景按 id 更新；其余情况仍限定只能改自己的脚本。
+	byIDOnly := canManageScript || allowHiddenOnly
 	if byIDOnly {
 		q += fmt.Sprintf(` WHERE id=$%d`, n)
 		args = args[:len(args)-1]
@@ -318,7 +323,8 @@ func DeleteScript(w http.ResponseWriter, r *http.Request) {
 	id := mux.Vars(r)["id"]
 	var err error
 	var result sql.Result
-	if IsAdmin(userID) {
+	// 能否删他人（含内置 system）创建的脚本：只看权限（script:delete-all 或对该脚本的资源级授权）。
+	if CanManageOthersResource(r.Context(), userID, "script", "script:delete", PermScriptDeleteAll, id) {
 		result, err = DB.ExecContext(r.Context(), `DELETE FROM scripts WHERE id=$1`, id)
 	} else {
 		result, err = DB.ExecContext(r.Context(), `DELETE FROM scripts WHERE id=$1 AND user_id=$2`, id, userID)
@@ -361,7 +367,9 @@ func UpdateScriptDebugStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	if IsAdmin(userID) {
+	// 能否维护他人脚本的调试状态：只看权限（script:update-all 或对该脚本的资源级授权）。
+	canManageScript := CanManageOthersResource(r.Context(), userID, "script", "script:update", PermScriptUpdateAll, id)
+	if canManageScript {
 		_, err := DB.ExecContext(r.Context(), `UPDATE scripts SET debug_status=$1, updated_at=$2 WHERE id=$3`, body.DebugStatus, now, id)
 		if err != nil {
 			JsonError(w, err.Error(), 500)
@@ -375,7 +383,7 @@ func UpdateScriptDebugStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var s Script
-	if IsAdmin(userID) {
+	if canManageScript {
 		DB.QueryRowContext(r.Context(), `SELECT s.id, s.user_id, COALESCE(u.username, ''), s.name, s.type, s.content, s.description, s.category, COALESCE(s.input_params,'[]'), COALESCE(s.output_params,'[]'), s.debug_status, s.is_hidden, COALESCE(s.deps,'[]'), s.created_at, s.updated_at FROM scripts s LEFT JOIN users u ON s.user_id = u.id WHERE s.id=$1`, id).Scan(&s.ID, &s.UserID, &s.Username, &s.Name, &s.Type, &s.Content, &s.Description, &s.Category, &s.InputParams, &s.OutputParams, &s.DebugStatus, &s.IsHidden, &s.Deps, &s.CreatedAt, &s.UpdatedAt)
 	} else {
 		DB.QueryRowContext(r.Context(), `SELECT s.id, s.user_id, COALESCE(u.username, ''), s.name, s.type, s.content, s.description, s.category, COALESCE(s.input_params,'[]'), COALESCE(s.output_params,'[]'), s.debug_status, s.is_hidden, COALESCE(s.deps,'[]'), s.created_at, s.updated_at FROM scripts s LEFT JOIN users u ON s.user_id = u.id WHERE s.id=$1 AND s.user_id=$2`, id, userID).Scan(&s.ID, &s.UserID, &s.Username, &s.Name, &s.Type, &s.Content, &s.Description, &s.Category, &s.InputParams, &s.OutputParams, &s.DebugStatus, &s.IsHidden, &s.Deps, &s.CreatedAt, &s.UpdatedAt)

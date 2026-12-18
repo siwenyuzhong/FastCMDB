@@ -806,6 +806,7 @@ func ListModelInstances(w http.ResponseWriter, r *http.Request) {
 
 	// Apply Data Scope (Row-level permission) condition
 	curUserID := GetUserID(r)
+	// username 只用于数据范围里 creator/maintainer 字段的匹配（数据值比对），不参与身份放行
 	curUsername := GetUsername(r)
 	if dataScopeCond, dataScopeArgs, nextIdx := BuildDataScopeCondition(ctx, curUserID, curUsername, modelSetting.ID, argIdx); dataScopeCond != "" {
 		conditions = append(conditions, dataScopeCond)

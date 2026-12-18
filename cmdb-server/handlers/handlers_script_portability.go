@@ -50,12 +50,13 @@ type scriptPortabilityDepMeta struct {
 	File string `json:"file"`
 }
 
-// loadScriptForRead 按与 GetScript 相同的可见性规则读取单个脚本（admin 全部，普通用户自己的 + 内置）。
-func loadScriptForRead(ctx context.Context, id, userID string, admin bool) (Script, error) {
+// loadScriptForRead 按与 GetScript 相同的可见性规则读取单个脚本：
+// 有跨归属查看权限的可读全部，其余只能读自己创建的 + 内置的。
+func loadScriptForRead(ctx context.Context, id, userID string, canReadAll bool) (Script, error) {
 	var s Script
 	q := `SELECT s.id, s.user_id, COALESCE(u.username, ''), s.name, s.type, s.content, s.description, s.category, COALESCE(s.input_params,'[]'), COALESCE(s.output_params,'[]'), s.debug_status, s.is_hidden, COALESCE(s.deps,'[]'), s.created_at, s.updated_at FROM scripts s LEFT JOIN users u ON s.user_id = u.id WHERE s.id=$1`
 	var err error
-	if admin {
+	if canReadAll {
 		err = DB.QueryRowContext(ctx, q, id).Scan(&s.ID, &s.UserID, &s.Username, &s.Name, &s.Type, &s.Content, &s.Description, &s.Category, &s.InputParams, &s.OutputParams, &s.DebugStatus, &s.IsHidden, &s.Deps, &s.CreatedAt, &s.UpdatedAt)
 	} else {
 		err = DB.QueryRowContext(ctx, q+` AND (s.user_id=$2 OR s.user_id='system')`, id, userID).Scan(&s.ID, &s.UserID, &s.Username, &s.Name, &s.Type, &s.Content, &s.Description, &s.Category, &s.InputParams, &s.OutputParams, &s.DebugStatus, &s.IsHidden, &s.Deps, &s.CreatedAt, &s.UpdatedAt)
@@ -93,7 +94,9 @@ func ExportScripts(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 
-	admin := IsAdmin(userID)
+	// 跨归属查看能力整批只判一次（批量导出可能上千个工具，逐个查资源级授权会放大成数千条 SQL）；
+	// 只针对单个工具的授权在工具详情/编辑接口里生效。
+	canReadAll := CanManageOthersResource(ctx, userID, "script", "script:read", PermScriptReadAll)
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	manifest := scriptPortabilityManifest{
@@ -108,7 +111,7 @@ func ExportScripts(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seenTool[id] = true
-		s, err := loadScriptForRead(ctx, id, userID, admin)
+		s, err := loadScriptForRead(ctx, id, userID, canReadAll)
 		if err != nil {
 			// 跳过无权限/不存在的工具，避免整个导出失败；其余工具仍可用。
 			continue
