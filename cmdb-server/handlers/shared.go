@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -418,6 +419,11 @@ func ensurePerInstanceTableExecer(ctx context.Context, db execer, tableName stri
 	`, tableName))
 	if err != nil {
 		return fmt.Errorf("创建实例表失败：%w", err)
+	}
+	// 列表页固定按 (created_at DESC, id DESC) 倒序翻页，旧表只有 id 主键，大表每次翻页都是
+	// Seq Scan + Sort。随建表补排序索引（IF NOT EXISTS 幂等，存量表在启动回填时同样补齐）。
+	if err := ensureInstanceSortIndex(ctx, db, tableName); err != nil {
+		log.Printf("[instance-index] 补排序索引失败 %s: %v", tableName, err)
 	}
 	return nil
 }

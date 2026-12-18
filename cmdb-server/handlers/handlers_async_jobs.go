@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,6 +58,10 @@ func StartAsyncJobWorker() {
 	}
 	asyncJobsRunning = true
 	asyncJobsStop = make(chan struct{})
+	// 并发令牌池与并发上限在此固化，因此 SetAsyncJobConcurrency 必须在启动 worker 前调用。
+	if asyncJobSem == nil {
+		asyncJobSem = make(chan struct{}, asyncJobConcurrency)
+	}
 	safeGo("async-job-loop", asyncJobLoop)
 }
 
@@ -126,12 +131,137 @@ func reclaimStaleAsyncJobs(ctx context.Context) {
 	}
 }
 
+// ─── 并发调度与同模型互斥 ───────────────────────────────────────────────────
+//
+// 旧实现是「单协程 + 轮内串行」：一个大作业（如 2000+ 条的删除全部）会把唯一的
+// worker 占住，后面其它模型的作业只能干等。现在改为：
+//   - 全局并发上限 asyncJobConcurrency（SCHEDULER.async_job_concurrency，缺省 3），
+//     防止多个大作业同时压垮数据库；
+//   - 涉及同一模型定义的作业互斥排队（如「删除全部」与「批量导入」撞同一模型），
+//     不同模型（独立实例表）完全并发；
+//   - 每个作业在自己的 goroutine 和自己的 context（EXEC_TIMEOUT.async_job_sec）里执行，
+//     调度轮结束不再牵连在跑作业的取消。
+var (
+	asyncJobConcurrency = 3
+	asyncJobSem         chan struct{} // 并发令牌池，StartAsyncJobWorker 时按上限创建
+
+	modelLocksMu sync.Mutex
+	modelLocks   = map[string]chan struct{}{}
+)
+
+// SetAsyncJobConcurrency 覆盖异步作业并发上限（<=0 视为未配置，保持缺省），
+// 必须在 StartAsyncJobWorker 之前调用。
+func SetAsyncJobConcurrency(n int) {
+	if n > 0 {
+		asyncJobConcurrency = n
+	}
+}
+
+// modelLockChan 取（或创建）某模型定义 ID 的互斥通道（容量 1）。
+// 锁条目不回收：数量与模型定义同阶，常驻可避免删表重建时的竞态。
+func modelLockChan(modelID string) chan struct{} {
+	modelLocksMu.Lock()
+	defer modelLocksMu.Unlock()
+	if ch, ok := modelLocks[modelID]; ok {
+		return ch
+	}
+	ch := make(chan struct{}, 1)
+	modelLocks[modelID] = ch
+	return ch
+}
+
+// acquireModelLocks 按统一排序领取一组模型锁（两个作业即使乱序传入也按同一顺序加锁，避免死锁）；
+// 任一锁在 ctx 截止前拿不到则整体放弃并回滚已持有的锁。返回的 release 用于释放全部锁。
+func acquireModelLocks(ctx context.Context, modelIDs []string) (release func(), ok bool) {
+	keys := append([]string(nil), modelIDs...)
+	sort.Strings(keys)
+	held := make([]chan struct{}, 0, len(keys))
+	releaseHeld := func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			<-held[i]
+		}
+	}
+	for _, k := range keys {
+		ch := modelLockChan(k)
+		select {
+		case ch <- struct{}{}:
+			held = append(held, ch)
+		case <-ctx.Done():
+			releaseHeld()
+			return nil, false
+		}
+	}
+	return releaseHeld, true
+}
+
+// jobLockModelIDs 返回作业实际涉及的模型定义 ID 集合（即运行期间需要持有的同模型排队锁）。
+// 单模型类型（delete_by_model / batch_create_instances_by_model / data_compliance_check）提交时
+// 已把模型定义 ID 写进 model_id 列，直接用；batch_create_instances（混合模型导入）从 payload
+// 提取去重；batch_delete_instances 按实例 ID 反查所属模型。判不出模型或查询失败时返回空 = 不加锁，
+// 对应类型会走各自的失败/兜底分支，不会卡死调度。
+func jobLockModelIDs(ctx context.Context, job *AsyncJob) []string {
+	if job.Type != "batch_create_instances" && job.Type != "batch_delete_instances" {
+		if mid := strings.TrimSpace(job.ModelID); mid != "" {
+			return []string{mid}
+		}
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(mid string) {
+		if mid == "" || seen[mid] {
+			return
+		}
+		seen[mid] = true
+		out = append(out, mid)
+	}
+	switch job.Type {
+	case "batch_create_instances":
+		var body struct {
+			Items []map[string]any `json:"items"`
+		}
+		if err := json.Unmarshal(job.Payload, &body); err != nil {
+			return nil
+		}
+		for _, item := range body.Items {
+			add(strings.TrimSpace(toStr(item["model_definition_id"])))
+		}
+	case "batch_delete_instances":
+		var p batchDeletePayload
+		if err := json.Unmarshal(job.Payload, &p); err != nil || len(p.IDs) == 0 {
+			return nil
+		}
+		rows, err := DB.QueryContext(ctx,
+			`SELECT DISTINCT model_definition_id FROM model_instance_index WHERE id = ANY($1) AND COALESCE(model_definition_id,'') <> ''`,
+			pq.Array(p.IDs))
+		if err != nil {
+			return nil
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var mid string
+			if rows.Scan(&mid) == nil {
+				add(strings.TrimSpace(mid))
+			}
+		}
+	}
+	return out
+}
+
 func pollAndProcessPendingJobs() {
-	// 单轮异步作业处理的执行窗口，取自 EXEC_TIMEOUT.async_job_sec
-	ctx, cancel := context.WithTimeout(context.Background(), execfg.AsyncJob())
+	// 本轮只下发剩余空闲槽位数的作业；槽位全满直接跳过，作业保持 pending 等下一轮。
+	avail := asyncJobConcurrency - len(asyncJobSem)
+	if avail <= 0 {
+		return
+	}
+
+	// 调度查询用独立短超时即可（只取轻量字段）；作业的执行窗口在各自 goroutine 里单独计。
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	rows, err := DB.QueryContext(ctx, `SELECT id, user_id, username, type, payload, total_count FROM async_jobs WHERE status='pending' ORDER BY created_at ASC LIMIT 3`)
+	// 调度查询刻意不带 payload：批量导入的 payload 可达数 MB，每秒轮询不该反复把它捞进内存，
+	// 作业协程认领任务后再自行回读（见 processJob）。
+	rows, err := DB.QueryContext(ctx, `SELECT id, user_id, username, type, model_id, total_count FROM async_jobs WHERE status='pending' ORDER BY created_at ASC LIMIT $1`, avail)
 	if err != nil {
 		if !strings.Contains(err.Error(), "does not exist") {
 			log.Printf("[async-worker] query pending jobs: %v", err)
@@ -142,7 +272,7 @@ func pollAndProcessPendingJobs() {
 	var jobs []AsyncJob
 	for rows.Next() {
 		var j AsyncJob
-		if err := rows.Scan(&j.ID, &j.UserID, &j.Username, &j.Type, &j.Payload, &j.TotalCount); err != nil {
+		if err := rows.Scan(&j.ID, &j.UserID, &j.Username, &j.Type, &j.ModelID, &j.TotalCount); err != nil {
 			continue
 		}
 		jobs = append(jobs, j)
@@ -150,15 +280,20 @@ func pollAndProcessPendingJobs() {
 	rows.Close()
 
 	for _, j := range jobs {
-		// 一条作业 panic 不能让剩余作业和下一轮都停摆
-		func(job AsyncJob) {
+		job := j
+		asyncJobSem <- struct{}{} // avail 已限流，此处不会阻塞
+		// 一个作业 panic 不能带走其它在跑的作业和后续轮次。
+		safeGo("async-job-process", func() {
+			defer func() { <-asyncJobSem }()
 			defer func() {
 				if v := recover(); v != nil {
 					markJobFailed(job.ID, asyncPanicError("async-job-process", v))
 				}
 			}()
-			processJob(ctx, &job)
-		}(j)
+			jobCtx, jobCancel := context.WithTimeout(context.Background(), execfg.AsyncJob())
+			defer jobCancel()
+			processJob(jobCtx, &job)
+		})
 	}
 }
 
@@ -187,10 +322,30 @@ func processJob(ctx context.Context, job *AsyncJob) {
 		return
 	}
 
-	// 作业自身的 deadline，同样取自 EXEC_TIMEOUT.async_job_sec；
-	// 它受本轮 ctx 约束（与改动前「1 小时被 30 分钟轮次截断」的行为一致）。
-	jobCtx, jobCancel := context.WithTimeout(ctx, execfg.AsyncJob())
-	defer jobCancel()
+	// payload 不再随调度查询下发（见 pollAndProcessPendingJobs），认领成功后在此一次性回读；
+	// JSONB 列可能为 NULL（历史数据），用可空类型兜住。
+	var payload sql.NullString
+	if err := DB.QueryRowContext(ctx, `SELECT payload FROM async_jobs WHERE id=$1`, job.ID).Scan(&payload); err != nil {
+		markJobFailed(job.ID, fmt.Sprintf("读取任务数据失败: %v", err))
+		return
+	}
+	job.Payload = json.RawMessage(payload.String)
+
+	// 同模型排队：不同模型并发执行，涉及同一模型定义的作业互斥等待；
+	// 等待超过作业自身执行窗口则置失败，而不是无限占着并发槽位。
+	if ids := jobLockModelIDs(ctx, job); len(ids) > 0 {
+		release, ok := acquireModelLocks(ctx, ids)
+		if !ok {
+			markJobFailed(job.ID, "等待前一个同模型作业执行超时，本作业已终止，请稍后重新提交")
+			return
+		}
+		defer release()
+	}
+
+	// ctx 即本作业独立的执行窗口（由作业 goroutine 按 EXEC_TIMEOUT.async_job_sec 创建，
+	// 不再与调度轮共享 deadline，调度轮结束不会牵连在跑作业）。
+	// jobCtx 沿用旧命名，下方各处理分支不变。
+	jobCtx := ctx
 
 	switch job.Type {
 	case "batch_create_instances":

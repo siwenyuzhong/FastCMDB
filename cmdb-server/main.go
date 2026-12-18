@@ -169,11 +169,14 @@ type EnvConfig struct {
 type SchedConfig struct {
 	ShardID            int `yaml:"shard_id"`
 	MaxConcurrentTasks int `yaml:"max_concurrent_tasks"`
-	PollIntervalSec    int `yaml:"poll_interval_sec"`
-	LockTTLSec         int `yaml:"lock_ttl_sec"`
-	TaskTimeoutMin     int `yaml:"task_timeout_min"` // 旧键（分钟）：仅当 EXEC_TIMEOUT.task_sec 未配置时生效
-	MaxRetries         int `yaml:"max_retries"`
-	RetryDelaySec      int `yaml:"retry_delay_sec"` // 失败任务重试延迟（秒），缺省 30s
+	// AsyncJobConcurrency 异步作业（模型数据批量导入/删除全部/数据校验等后台长任务）的并发上限，
+	// 缺省 3；涉及同一模型的作业始终互斥排队，不受该值影响。
+	AsyncJobConcurrency int `yaml:"async_job_concurrency"`
+	PollIntervalSec     int `yaml:"poll_interval_sec"`
+	LockTTLSec          int `yaml:"lock_ttl_sec"`
+	TaskTimeoutMin      int `yaml:"task_timeout_min"` // 旧键（分钟）：仅当 EXEC_TIMEOUT.task_sec 未配置时生效
+	MaxRetries          int `yaml:"max_retries"`
+	RetryDelaySec       int `yaml:"retry_delay_sec"` // 失败任务重试延迟（秒），缺省 30s
 	// Redis 全代码唯一配置来源：调度器队列、API 限流、字段告警/端口检查分布式锁、
 	// 监控分布式探测都用这三项（原先重复的顶层 REDIS 段已删除）
 	RedisAddr     string `yaml:"redis_addr"`
@@ -692,6 +695,14 @@ func initPostgres(cfg *PGConfig) error {
 	`)
 	if err != nil {
 		return fmt.Errorf("create index model_instance_index: %w", err)
+	}
+	// 高频路径都按模型取实例清单（删除全部、看板统计、批量删除反查），必须有自己的索引
+	_, err = handlers.DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_model_instance_index_model
+		ON model_instance_index(model_definition_id)
+	`)
+	if err != nil {
+		return fmt.Errorf("create index model_instance_index model: %w", err)
 	}
 
 	_, err = handlers.DB.Exec(`
@@ -1597,6 +1608,8 @@ func initPostgres(cfg *PGConfig) error {
 	handlers.SeedAdminRole()
 	normalizeModelOwners()
 	handlers.EnsureAllModelInstanceTables()
+	// 存量实例表索引回填（排序 + 字段表达式 + model_instance_index 按模型），大表建索引耗时不可控，异步跑
+	handlers.SafeGo("backfill-instance-indexes", handlers.BackfillInstanceIndexes)
 	migrateOldModelInstances()
 
 	return nil
@@ -2726,6 +2739,8 @@ func main() {
 
 	go startDataValidityChecker()
 	go startAutoMatchScheduler()
+	// 必须在 worker 启动前注入：令牌池按此上限一次性创建
+	handlers.SetAsyncJobConcurrency(cfg.Scheduler.AsyncJobConcurrency)
 	handlers.StartAsyncJobWorker()
 	logging.Logf("CMDB", "数据校验、自动匹配与异步任务执行器已启动")
 

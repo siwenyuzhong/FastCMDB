@@ -928,6 +928,7 @@ func CreateModelSetting(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, mid := range createdModelIDs {
 			ensurePerInstanceTableForModel(mid)
+			ScheduleModelFieldIndexSync(mid)
 		}
 		failCount := len(failErrors)
 		msg := fmt.Sprintf("批量创建完成，成功 %d 条", successCount)
@@ -966,6 +967,7 @@ func CreateModelSetting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ensurePerInstanceTableForModel(modelID)
+	ScheduleModelFieldIndexSync(modelID)
 	JsonOK(w, map[string]any{"success": true, "message": "创建成功"})
 }
 
@@ -1114,6 +1116,7 @@ func CopyModelSetting(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ensurePerInstanceTableForModel(newModelID)
+	ScheduleModelFieldIndexSync(newModelID)
 
 	JsonOK(w, map[string]any{"success": true, "message": "复制成功", "id": newID})
 }
@@ -1372,6 +1375,8 @@ func UpdateModelSetting(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ensurePerInstanceTableForModel(modelID)
+	// 字段增删/重命名后同步表达式索引（含清理已删字段的旧索引），异步执行不阻塞保存响应
+	ScheduleModelFieldIndexSync(modelID)
 
 	// 回读用主键 id，不再带 user_id 条件：管理员能改别人的模型，带上 owner 条件会读不到行，
 	// 而 Scan 的错误被忽略，于是返回一个全空结构体（前端拿到的是「保存成功但字段全空」）。

@@ -27,6 +27,7 @@ SCHEDULER:
   shard_id: 0            # 分片编号 (0~127)，多机部署时每台机器配置不同的值
   # 任务调度器并发
   max_concurrent_tasks: 20  # 最大并发任务数；须 ≤ 上面的 PG_SERVER.max_open_conns（本文件为 50），否则任务会排队等连接，启动日志会告警
+  async_job_concurrency: 3  # 异步作业（模型数据批量导入/删除全部/数据校验等后台长任务）并发上限；涉及同一模型的作业始终互斥排队。不填默认 3
   poll_interval_sec: 30     # 轮询间隔（秒）；槽位满时按槽位释放补发轮询，不再干等这一周期
   lock_ttl_sec: 60          # 任务锁 TTL（秒）
   task_timeout_min: 30      # 【旧键，兼容保留】任务超时（分钟）；EXEC_TIMEOUT.task_sec 一旦配置就以 task_sec 为准
