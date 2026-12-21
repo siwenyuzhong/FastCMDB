@@ -12,6 +12,24 @@ import windowsLogo from '../img/windows.svg';
 import NoPermissionPage from '../components/NoPermissionPage';
 import Modal from '../components/Modal';
 import {useToast} from '../components/Toast';
+import ModelDataPicker from '../components/ModelDataPicker';
+
+// 绑定模型数据源的参数值可能是 JSON 数组字符串（批量选择），展示时转成更易读文本。
+function formatBoundParamValue(raw) {
+    if (raw === null || raw === undefined) return {text: '', count: 0};
+    const text = String(raw).trim();
+    if (!text) return {text: '', count: 0};
+    if (text.startsWith('[')) {
+        try {
+            const parsed = JSON.parse(text);
+            if (Array.isArray(parsed)) {
+                const values = parsed.map(v => String(v));
+                return {text: values.join(', '), count: values.length};
+            }
+        } catch (_) {}
+    }
+    return {text, count: 1};
+}
 
 const scriptLogo = (type) => {
     if (type === 'python' || type === 'py') return pythonLogo;
@@ -556,10 +574,6 @@ export default function TaskList() {
                 for (const p of inputParams) {
                     const pid = p.id || p.name;
                     const envVal = nodeEnv[pid];
-                    // 如果节点 env 已填值（非空），跳过
-                    if (envVal !== undefined && envVal !== null && String(envVal).trim() !== '') {
-                        continue;
-                    }
                     const paramId = `${nid}__${pid}`;
                     const dedupKey = `${nid}:${pid}`;
                     if (seenParamKeys.has(dedupKey)) continue;
@@ -569,11 +583,19 @@ export default function TaskList() {
                         originalId: pid,
                         name: p.name || p.id,
                         type: p.type || 'string',
-                        default_value: p.default_value || '',
+                        // 节点已预填值优先，否则回落脚本默认值；都没有则空串，保证参数始终展示且可修改
+                        default_value: (envVal !== undefined && envVal !== null && String(envVal).trim() !== '')
+                            ? String(envVal)
+                            : (p.default_value || ''),
                         required: !!p.required,
                         secret: !!p.secret,
                         password_id: p.password_id || '',
                         password_name: p.password_name || '',
+                        // 透传模型绑定信息，便于使用“从模型数据选择”组件
+                        model_definition_id: p.model_definition_id || '',
+                        model_name: p.model_name || '',
+                        display_field: p.display_field || '',
+                        display_field_label: p.display_field_label || '',
                         source: 'script',
                         nodeLabel,
                         scriptName: script.name,
@@ -1579,12 +1601,55 @@ export default function TaskList() {
                                                         {p.name || p.id}
                                                         {p.required ? <span
                                                             style={{color: '#ef4444', marginLeft: 2}}>*</span> : null}
+                                                        {p.model_definition_id && p.display_field && (
+                                                            <span style={{fontSize: 10, padding: '1px 6px', borderRadius: 8, marginLeft: 6,
+                                                                background: 'rgba(148,163,184,0.22)', color: 'var(--text-2)', fontWeight: 500}}>
+                                                                <i className="bi bi-database" style={{marginRight: 3}}/>模型数据
+                                                            </span>
+                                                        )}
                                                     </label>
                                                     {p.password_id ? (
                                                         <div style={{fontSize: 12, color: 'var(--text-3)', padding: '6px 0'}}>
                                                             <i className="bi bi-shield-lock" style={{color: '#16a34a', marginRight: 4}}/>
                                                             已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
                                                         </div>
+                                                    ) : p.model_definition_id && p.display_field ? (
+                                                        <>
+                                                            <div style={{
+                                                                display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', borderRadius: 6,
+                                                                border: '1px solid var(--border-2)', background: 'var(--surface-2)',
+                                                                color: paramValues[p.id] ? 'var(--text)' : 'var(--text-3)',
+                                                                fontSize: 13, boxSizing: 'border-box', minHeight: 34,
+                                                            }}>
+                                                                <i className="bi bi-lock" style={{fontSize: 12, color: 'var(--text-3)', flexShrink: 0}}/>
+                                                                <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                                                                    {(() => {
+                                                                        const bound = formatBoundParamValue(paramValues[p.id]);
+                                                                        if (!bound.text) return '请从模型数据中选择';
+                                                                        if (p.secret) return '••••••••';
+                                                                        return bound.count > 1 ? `已选 ${bound.count} 项：${bound.text}` : bound.text;
+                                                                    })()}
+                                                                </span>
+                                                                {paramValues[p.id] && (
+                                                                    <button type="button" onClick={() => setParamValues(prev => ({...prev, [p.id]: ''}))}
+                                                                        title="清除已选值"
+                                                                        style={{border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 0, display: 'inline-flex'}}>
+                                                                        <i className="bi bi-x-circle" style={{fontSize: 13}}/>
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                            <div style={{fontSize: 11, color: 'var(--text-3)', marginTop: 4}}>
+                                                                该参数已绑定模型数据源，仅支持从模型数据中选择，不能手动输入；可批量选择多条，选中 1 条传纯文本，多条传 JSON 数组。
+                                                            </div>
+                                                            <ModelDataPicker
+                                                                modelDefinitionId={p.model_definition_id}
+                                                                displayField={p.display_field}
+                                                                modelName={p.model_name}
+                                                                displayFieldLabel={p.display_field_label}
+                                                                value={paramValues[p.id] || ''}
+                                                                onChange={v => setParamValues(prev => ({...prev, [p.id]: v}))}
+                                                            />
+                                                        </>
                                                     ) : (
                                                         <input
                                                             type={p.secret ? "password" : "text"}
@@ -1609,12 +1674,55 @@ export default function TaskList() {
                                                                     color: '#ef4444',
                                                                     marginLeft: 2
                                                                 }}>*</span> : null}
+                                                                {p.model_definition_id && p.display_field && (
+                                                                    <span style={{fontSize: 10, padding: '1px 6px', borderRadius: 8, marginLeft: 6,
+                                                                        background: 'rgba(148,163,184,0.22)', color: 'var(--text-2)', fontWeight: 500}}>
+                                                                        <i className="bi bi-database" style={{marginRight: 3}}/>模型数据
+                                                                    </span>
+                                                                )}
                                                             </label>
                                                             {p.password_id ? (
                                                                 <div style={{fontSize: 12, color: 'var(--text-3)', padding: '6px 0'}}>
                                                                     <i className="bi bi-shield-lock" style={{color: '#16a34a', marginRight: 4}}/>
                                                                     已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
                                                                 </div>
+                                                            ) : p.model_definition_id && p.display_field ? (
+                                                                <>
+                                                                    <div style={{
+                                                                        display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', borderRadius: 6,
+                                                                        border: '1px solid var(--border-2)', background: 'var(--surface-2)',
+                                                                        color: paramValues[p.id] ? 'var(--text)' : 'var(--text-3)',
+                                                                        fontSize: 13, boxSizing: 'border-box', minHeight: 34,
+                                                                    }}>
+                                                                        <i className="bi bi-lock" style={{fontSize: 12, color: 'var(--text-3)', flexShrink: 0}}/>
+                                                                        <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                                                                            {(() => {
+                                                                                const bound = formatBoundParamValue(paramValues[p.id]);
+                                                                                if (!bound.text) return '请从模型数据中选择';
+                                                                                if (p.secret) return '••••••••';
+                                                                                return bound.count > 1 ? `已选 ${bound.count} 项：${bound.text}` : bound.text;
+                                                                            })()}
+                                                                        </span>
+                                                                        {paramValues[p.id] && (
+                                                                            <button type="button" onClick={() => setParamValues(prev => ({...prev, [p.id]: ''}))}
+                                                                                title="清除已选值"
+                                                                                style={{border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 0, display: 'inline-flex'}}>
+                                                                                <i className="bi bi-x-circle" style={{fontSize: 13}}/>
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
+                                                                    <div style={{fontSize: 11, color: 'var(--text-3)', marginTop: 4}}>
+                                                                        该参数已绑定模型数据源，仅支持从模型数据中选择，不能手动输入；可批量选择多条，选中 1 条传纯文本，多条传 JSON 数组。
+                                                                    </div>
+                                                                    <ModelDataPicker
+                                                                        modelDefinitionId={p.model_definition_id}
+                                                                        displayField={p.display_field}
+                                                                        modelName={p.model_name}
+                                                                        displayFieldLabel={p.display_field_label}
+                                                                        value={paramValues[p.id] || ''}
+                                                                        onChange={v => setParamValues(prev => ({...prev, [p.id]: v}))}
+                                                                    />
+                                                                </>
                                                             ) : (
                                                                 <input
                                                                     type={p.secret ? "password" : "text"}
@@ -1660,8 +1768,6 @@ export default function TaskList() {
                                         grouped[key].push(p);
                                     });
                                     const groupKeys = Object.keys(grouped);
-                                    const showLimit = showAllParams ? orchParams.length : 3;
-                                    let shown = 0;
                                     return (
                                         <div className="form-group">
                                             <label>流程参数</label>
@@ -1673,12 +1779,6 @@ export default function TaskList() {
                                             }}>
                                                 {groupKeys.map(gk => {
                                                     const items = grouped[gk];
-                                                    const visibleItems = items.filter(() => {
-                                                        if (shown >= showLimit) return false;
-                                                        shown++;
-                                                        return true;
-                                                    });
-                                                    if (visibleItems.length === 0) return null;
                                                     return (
                                                         <div key={gk}
                                                              style={{marginBottom: groupKeys.length > 1 ? 10 : 0}}>
@@ -1694,7 +1794,7 @@ export default function TaskList() {
                                                                     {gk}
                                                                 </div>
                                                             )}
-                                                            {visibleItems.map(p => (
+                                                            {items.map(p => (
                                                                 <div key={p.id} className="form-group"
                                                                      style={{marginBottom: 8}}>
                                                                     <label style={{fontSize: 12}}>
@@ -1708,12 +1808,55 @@ export default function TaskList() {
                                                                             fontSize: 11,
                                                                             color: 'var(--text-3)'
                                                                         }}>(密文)</span> : null}
+                                                                        {p.model_definition_id && p.display_field && (
+                                                                            <span style={{fontSize: 10, padding: '1px 6px', borderRadius: 8, marginLeft: 6,
+                                                                                background: 'rgba(148,163,184,0.22)', color: 'var(--text-2)', fontWeight: 500}}>
+                                                                                <i className="bi bi-database" style={{marginRight: 3}}/>模型数据
+                                                                            </span>
+                                                                        )}
                                                                     </label>
                                                                     {p.password_id ? (
                                                                         <div style={{fontSize: 12, color: 'var(--text-3)', padding: '6px 0'}}>
                                                                             <i className="bi bi-shield-lock" style={{color: '#16a34a', marginRight: 4}}/>
                                                                             已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
                                                                         </div>
+                                                                    ) : p.model_definition_id && p.display_field ? (
+                                                                        <>
+                                                                            <div style={{
+                                                                                display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', borderRadius: 6,
+                                                                                border: '1px solid var(--border-2)', background: 'var(--surface-2)',
+                                                                                color: paramValues[p.id] ? 'var(--text)' : 'var(--text-3)',
+                                                                                fontSize: 13, boxSizing: 'border-box', minHeight: 34,
+                                                                            }}>
+                                                                                <i className="bi bi-lock" style={{fontSize: 12, color: 'var(--text-3)', flexShrink: 0}}/>
+                                                                                <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                                                                                    {(() => {
+                                                                                        const bound = formatBoundParamValue(paramValues[p.id]);
+                                                                                        if (!bound.text) return '请从模型数据中选择';
+                                                                                        if (p.secret) return '••••••••';
+                                                                                        return bound.count > 1 ? `已选 ${bound.count} 项：${bound.text}` : bound.text;
+                                                                                    })()}
+                                                                                </span>
+                                                                                {paramValues[p.id] && (
+                                                                                    <button type="button" onClick={() => setParamValues(prev => ({...prev, [p.id]: ''}))}
+                                                                                        title="清除已选值"
+                                                                                        style={{border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 0, display: 'inline-flex'}}>
+                                                                                        <i className="bi bi-x-circle" style={{fontSize: 13}}/>
+                                                                                    </button>
+                                                                                )}
+                                                                            </div>
+                                                                            <div style={{fontSize: 11, color: 'var(--text-3)', marginTop: 4}}>
+                                                                                该参数已绑定模型数据源，仅支持从模型数据中选择，不能手动输入；可批量选择多条，选中 1 条传纯文本，多条传 JSON 数组。
+                                                                            </div>
+                                                                            <ModelDataPicker
+                                                                                modelDefinitionId={p.model_definition_id}
+                                                                                displayField={p.display_field}
+                                                                                modelName={p.model_name}
+                                                                                displayFieldLabel={p.display_field_label}
+                                                                                value={paramValues[p.id] || ''}
+                                                                                onChange={v => setParamValues(prev => ({...prev, [p.id]: v}))}
+                                                                            />
+                                                                        </>
                                                                     ) : (
                                                                         <input
                                                                             type={p.secret ? 'password' : p.type === 'number' ? 'number' : 'text'}
@@ -1730,27 +1873,6 @@ export default function TaskList() {
                                                         </div>
                                                     );
                                                 })}
-                                                {orchParams.length > 3 && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setShowAllParams(!showAllParams)}
-                                                        style={{
-                                                            background: 'none',
-                                                            border: 'none',
-                                                            color: 'var(--accent)',
-                                                            cursor: 'pointer',
-                                                            fontSize: 12,
-                                                            padding: '4px 0',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            gap: 4,
-                                                        }}
-                                                    >
-                                                        {showAllParams ? '收起' : `展开全部 (剩余 ${orchParams.length - 3} 个)`}
-                                                        <i className={`bi bi-chevron-${showAllParams ? 'up' : 'down'}`}
-                                                           style={{fontSize: 10}}/>
-                                                    </button>
-                                                )}
                                             </div>
                                         </div>
                                     );

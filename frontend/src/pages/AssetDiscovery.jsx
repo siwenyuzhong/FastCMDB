@@ -10,6 +10,24 @@ import shellLogo from '../img/shell.png';
 import windowsLogo from '../img/windows.svg';
 import NoPermissionPage from '../components/NoPermissionPage';
 import {useToast} from '../components/Toast';
+import ModelDataPicker from '../components/ModelDataPicker';
+
+// 绑定模型数据源的参数值可能是 JSON 数组字符串（批量选择），展示时转成更易读文本。
+function formatBoundParamValue(raw) {
+  if (raw === null || raw === undefined) return {text: '', count: 0};
+  const text = String(raw).trim();
+  if (!text) return {text: '', count: 0};
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) {
+        const values = parsed.map(v => String(v));
+        return {text: values.join(', '), count: values.length};
+      }
+    } catch (_) {}
+  }
+  return {text, count: 1};
+}
 
 const scriptLogo = (type) => {
     if (type === 'python' || type === 'py') return pythonLogo;
@@ -161,6 +179,14 @@ function DiscoveryDrawer({discovery, scripts, models, onSave, onClose, canSchedu
   const handleSave = () => {
     if (!name.trim()) { alert('请填写发现名称'); return; }
     if (!scriptId) { alert('请选择脚本'); return; }
+    for (const p of selectedScriptParams) {
+      if (p.password_id) continue;
+      if (p.required && !String(paramValues[p.id] || '').trim()) {
+        const bound = p.model_definition_id && p.display_field;
+        alert(`参数「${p.name || p.id}」为必填项，请${bound ? '从模型数据中选择' : '填写'}后再保存`);
+        return;
+      }
+    }
     const shardNum = shardId === '' ? 0 : Number(shardId);
     if (!Number.isInteger(shardNum) || shardNum < 0 || shardNum > 127) {
       toast.error('分片编号需为 0~127 之间的整数');
@@ -382,7 +408,15 @@ function DiscoveryDrawer({discovery, scripts, models, onSave, onClose, canSchedu
                 <div style={{maxHeight: selectedScriptParams.length > 4 ? '200px' : 'none', overflowY: selectedScriptParams.length > 4 ? 'auto' : 'visible'}}>
                 {selectedScriptParams.map(p => (
                   <div key={p.id} className="form-group" style={{marginBottom: 10}}>
-                    <label style={{fontSize: 12}}>{p.name || p.id}{p.required && !p.password_id ? <span style={{color: '#ef4444', marginLeft: 2}}>*</span> : null}</label>
+                    <label style={{fontSize: 12}}>
+                      {p.name || p.id}{p.required && !p.password_id ? <span style={{color: '#ef4444', marginLeft: 2}}>*</span> : null}
+                      {p.model_definition_id && p.display_field && (
+                        <span style={{fontSize: 10, padding: '1px 6px', borderRadius: 8, marginLeft: 6,
+                          background: 'rgba(148,163,184,0.22)', color: 'var(--text-2)', fontWeight: 500}}>
+                          <i className="bi bi-database" style={{marginRight: 3}}/>模型数据
+                        </span>
+                      )}
+                    </label>
                     {p.password_id ? (
                       <div style={{
                         display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px',
@@ -392,6 +426,43 @@ function DiscoveryDrawer({discovery, scripts, models, onSave, onClose, canSchedu
                         <i className="bi bi-key-fill" style={{color: '#ef4444'}}/>
                         已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
                       </div>
+                    ) : p.model_definition_id && p.display_field ? (
+                      <>
+                        <div style={{
+                          display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 10px', borderRadius: 6,
+                          border: '1px solid var(--border-2)', background: 'var(--surface-2)',
+                          color: paramValues[p.id] ? 'var(--text)' : 'var(--text-3)',
+                          fontSize: 13, boxSizing: 'border-box', minHeight: 34,
+                        }}>
+                          <i className="bi bi-lock" style={{fontSize: 12, color: 'var(--text-3)', flexShrink: 0}}/>
+                          <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                            {(() => {
+                              const bound = formatBoundParamValue(paramValues[p.id]);
+                              if (!bound.text) return '请从模型数据中选择';
+                              if (p.secret) return '••••••••';
+                              return bound.count > 1 ? `已选 ${bound.count} 项：${bound.text}` : bound.text;
+                            })()}
+                          </span>
+                          {paramValues[p.id] && (
+                            <button type="button" onClick={() => setParamValues(prev => ({...prev, [p.id]: ''}))}
+                              title="清除已选值"
+                              style={{border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 0, display: 'inline-flex'}}>
+                              <i className="bi bi-x-circle" style={{fontSize: 13}}/>
+                            </button>
+                          )}
+                        </div>
+                        <div style={{fontSize: 11, color: 'var(--text-3)', marginTop: 4}}>
+                          该参数已绑定模型数据源，仅支持从模型数据中选择，不能手动输入；可批量选择多条，选中 1 条传纯文本，多条传 JSON 数组。
+                        </div>
+                        <ModelDataPicker
+                          modelDefinitionId={p.model_definition_id}
+                          displayField={p.display_field}
+                          modelName={p.model_name}
+                          displayFieldLabel={p.display_field_label}
+                          value={paramValues[p.id] || ''}
+                          onChange={v => setParamValues(prev => ({...prev, [p.id]: v}))}
+                        />
+                      </>
                     ) : (
                       <input type={p.secret ? "password" : "text"} value={paramValues[p.id] || ''}
                         onChange={e => setParamValues(prev => ({...prev, [p.id]: e.target.value}))}

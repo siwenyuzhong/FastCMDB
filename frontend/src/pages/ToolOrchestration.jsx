@@ -8,6 +8,24 @@ import {API_BASE} from '../constants';
 import pythonIcon from '../img/python.png';
 import shellIcon from '../img/shell.png';
 import windowsIcon from '../img/windows.svg';
+import ModelDataPicker from '../components/ModelDataPicker';
+
+// 绑定模型数据源的参数值可能是 JSON 数组字符串（批量选择），展示时转成更易读文本。
+function formatBoundParamValue(raw) {
+    if (raw === null || raw === undefined) return {text: '', count: 0};
+    const text = String(raw).trim();
+    if (!text) return {text: '', count: 0};
+    if (text.startsWith('[')) {
+        try {
+            const parsed = JSON.parse(text);
+            if (Array.isArray(parsed)) {
+                const values = parsed.map(v => String(v));
+                return {text: values.join(', '), count: values.length};
+            }
+        } catch (_) {}
+    }
+    return {text, count: 1};
+}
 
 const scriptLogo = (type) => {
     if (type === 'python' || type === 'py') return pythonIcon;
@@ -362,6 +380,28 @@ export default function ToolOrchestration() {
 
     async function handleRunFromCard(wf) {
         if (runningWfIds.has(wf.id)) return;
+        // 与编辑页执行保持一致：有必填参数未填写时，先提示补全，避免直接失败。
+        let wfNodes = [];
+        try { wfNodes = JSON.parse(wf.nodes || '[]'); } catch {}
+        const missing = validateParamsForNodes(wfNodes);
+        if (missing.length > 0) {
+            // 直接打开编辑器并弹出补参框（避免 openEditor 内部重置 showMissingParams 造成不弹出）
+            setEditingWf(wf);
+            setForm({name: wf.name || '', description: wf.description || ''});
+            setNodes(wfNodes);
+            try { setConnections(JSON.parse(wf.connections || '[]')); } catch { setConnections([]); }
+            setSearchParams({edit: wf.id}, {replace: true});
+            setSelectedNodeId(null);
+            setNodeStatuses({});
+            setNodeLogs({});
+            setNodeBranches({});
+            setViewingExecId(null);
+            setShowExecHistory(false);
+            loadExecutions(wf.id);
+            setMissingParams(missing);
+            setShowMissingParams(true);
+            return;
+        }
         if (!window.confirm(`确定立即执行「${wf.name}」？`)) return;
         try {
             const res = await fetch(API_BASE + `/orchestration/workflows/${wf.id}/executions`, {
@@ -621,21 +661,46 @@ export default function ToolOrchestration() {
         if (selectedNodeId === nodeId) setSelectedNodeId(null);
     }
 
-    function validateParams() {
+    function validateParamsForNodes(targetNodes) {
         const missing = [];
-        for (const n of nodes) {
+        for (const n of (targetNodes || [])) {
             if (n.type !== 'task' || !n.data?.scriptId) continue;
             const script = scripts.find(s => s.id === n.data.scriptId);
             if (!script) continue;
             let params = [];
             try { params = JSON.parse(script.input_params || '[]'); } catch {}
-            for (const p of params) {
-                if (p.required && !p.password_id && !n.data.env?.[p.id]?.trim()) {
-                    missing.push({nodeId: n.id, nodeLabel: n.data.label || n.id, scriptName: script.name, paramId: p.id, paramName: p.name || p.id, currentValue: n.data.env?.[p.id] || ''});
+            // 预计算每个参数的 pKey（与绑定弹窗一致），用于识别空/重复 id 的歧义键。
+            const keys = params.map((p, idx) => p.id || p.name || `__idx_${idx}`);
+            const env = n.data?.env || {};
+            params.forEach((p, idx) => {
+                if (p.password_id) return; // 密码由服务端注入，不在此填写
+                const pKey = keys[idx];
+                let val = env[pKey];
+                // 向后兼容旧数据：仅在键不歧义时回退到 id/name（避免空 id '' 误命中导致漏提示）
+                if (val === undefined) {
+                    const ambiguousId = !p.id || keys.filter(k => k === p.id).length > 1;
+                    const ambiguousName = !p.name || keys.filter(k => k === p.name).length > 1;
+                    if (!ambiguousId && env[p.id] !== undefined) val = env[p.id];
+                    else if (!ambiguousName && env[p.name] !== undefined) val = env[p.name];
+                    else val = '';
                 }
-            }
+                const strVal = String(val ?? '');
+                missing.push({
+                    nodeId: n.id,
+                    nodeLabel: n.data.label || n.id,
+                    scriptName: script.name,
+                    paramId: pKey, // 写回时使用与绑定弹窗一致的键
+                    paramName: p.name || p.id || `参数${idx + 1}`,
+                    required: !!p.required,
+                    currentValue: strVal,
+                });
+            });
         }
         return missing;
+    }
+
+    function validateParams() {
+        return validateParamsForNodes(nodes);
     }
 
     async function saveAndExecute(nodeOverrides) {
@@ -1393,26 +1458,65 @@ export default function ToolOrchestration() {
                                     const script = scripts.find(s => s.id === bindScriptId);
                                     let params = [];
                                     try { params = JSON.parse(script?.input_params || '[]'); } catch {}
-                                    return params.map(p => (
-                                        <div key={p.id} className="form-group" style={{marginTop: 8}}>
+                                    return params.map((p, idx) => {
+                                        // 参数唯一键：优先 id，兼容历史脚本 id 为空/重复的情况，避免多个参数绑定到同一属性。
+                                        const pKey = p.id || p.name || `__idx_${idx}`;
+                                        return (
+                                        <div key={pKey} className="form-group" style={{marginTop: 8}}>
                                             <label>{p.name || p.id} {p.required && <span style={{color: '#ef4444'}}>*</span>}
                                                 {p.secret && <span style={{marginLeft:4,fontSize:11,color:'var(--text-3)'}}>(密文)</span>}
+                                                {p.model_definition_id && p.display_field && (
+                                                    <span style={{marginLeft:6,fontSize:10,padding:'1px 6px',borderRadius:8,background:'rgba(148,163,184,0.22)',color:'var(--text-2)',fontWeight:500}}>
+                                                        <i className="bi bi-database" style={{marginRight:3}}/>模型数据
+                                                    </span>
+                                                )}
                                             </label>
                                             {p.password_id ? (
                                                 <div style={{fontSize:12,color:'var(--text-3)',padding:'6px 0'}}>
                                                     <i className="bi bi-shield-lock" style={{color:'#16a34a',marginRight:4}}/>
                                                     已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
                                                 </div>
+                                            ) : p.model_definition_id && p.display_field ? (
+                                                <div>
+                                                    <div style={{display:'flex',alignItems:'center',gap:8,width:'100%',padding:'7px 10px',borderRadius:6,border:'1px solid var(--border-2)',background:'var(--surface-2)',color:bindEnv[pKey] ? 'var(--text)' : 'var(--text-3)',fontSize:13,boxSizing:'border-box',minHeight:34}}>
+                                                        <i className="bi bi-lock" style={{fontSize:12,color:'var(--text-3)',flexShrink:0}}/>
+                                                        <span style={{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                                                            {(() => {
+                                                                const bound = formatBoundParamValue(bindEnv[pKey]);
+                                                                if (!bound.text) return '请从模型数据中选择';
+                                                                if (p.secret) return '••••••••';
+                                                                return bound.count > 1 ? `已选 ${bound.count} 项：${bound.text}` : bound.text;
+                                                            })()}
+                                                        </span>
+                                                        {bindEnv[pKey] && (
+                                                            <button type="button" onClick={() => setBindEnv(prev => ({...prev, [pKey]: ''}))} title="清除已选值"
+                                                                style={{border:'none',background:'none',cursor:'pointer',color:'var(--text-3)',padding:0,display:'inline-flex'}}>
+                                                                <i className="bi bi-x-circle" style={{fontSize:13}}/>
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                    <div style={{fontSize:11,color:'var(--text-3)',marginTop:4,marginBottom:6}}>
+                                                        该参数已绑定模型数据源，仅支持从模型数据中选择；可批量选择多条，选中 1 条传纯文本，多条传 JSON 数组。
+                                                    </div>
+                                                    <ModelDataPicker
+                                                        modelDefinitionId={p.model_definition_id}
+                                                        displayField={p.display_field}
+                                                        modelName={p.model_name}
+                                                        displayFieldLabel={p.display_field_label}
+                                                        value={bindEnv[pKey] || ''}
+                                                        onChange={v => setBindEnv(prev => ({...prev, [pKey]: v}))}
+                                                    />
+                                                </div>
                                             ) : (
                                             <div style={{display: 'flex', gap: 6, alignItems: 'center'}}>
                                                 <input type={p.secret ? 'password' : 'text'}
-                                                       value={bindEnv[p.id] || ''}
-                                                       onChange={e => setBindEnv(prev => ({...prev, [p.id]: e.target.value}))}
+                                                       value={bindEnv[pKey] || ''}
+                                                       onChange={e => setBindEnv(prev => ({...prev, [pKey]: e.target.value}))}
                                                        placeholder={p.default_value || `输入${p.name || p.id}`}
                                                        style={{flex:1,padding:'7px 10px',borderRadius:6,border:'1px solid var(--border-2)',background:'var(--surface)',color:'var(--text)',fontSize:13}}/>
                                                 <span style={{position:'relative',fontSize:11,color:'var(--text-3)',cursor:'pointer'}} title="引用上游节点出参">
-                                                    <i className="bi bi-link-45deg" onClick={e => {e.stopPropagation();setRefParamId(p.id);setShowRefPopup(prev => !prev);}}/>
-                                                    {showRefPopup && refParamId === p.id && (
+                                                    <i className="bi bi-link-45deg" onClick={e => {e.stopPropagation();setRefParamId(pKey);setShowRefPopup(prev => !prev);}}/>
+                                                    {showRefPopup && refParamId === pKey && (
                                                         <div style={{
                                                             position:'absolute',right:0,bottom:'100%',zIndex:110,
                                                             marginBottom:4,width:260,
@@ -1428,7 +1532,7 @@ export default function ToolOrchestration() {
                                                                 const script = n.data?.scriptId ? scripts.find(s => s.id === n.data.scriptId) : null;
                                                                 let outputParams = [];
                                                                 if (script) try { outputParams = JSON.parse(script.output_params || '[]'); } catch {}
-                                                                const clickFull = () => { setBindEnv(prev => { const next = {}; for (let k in prev) next[k] = prev[k]; next[p.id] = '{{' + n.id + '}}'; return next; }); setShowRefPopup(false); };
+                                                                const clickFull = () => { setBindEnv(prev => { const next = {}; for (let k in prev) next[k] = prev[k]; next[pKey] = '{{' + n.id + '}}'; return next; }); setShowRefPopup(false); };
                                                                 return (
                                                                     <div key={n.id} style={{borderBottom:'1px solid var(--border)'}}>
                                                                         <div style={{padding:'8px 10px',fontWeight:500,color:'var(--text)',display:'flex',alignItems:'center',gap:6}}>
@@ -1437,7 +1541,7 @@ export default function ToolOrchestration() {
                                                                             {n.data?.label || n.id}
                                                                         </div>
                                                                         {outputParams.map(op => {
-                                                                            const clickParam = () => { setBindEnv(prev => { const next = {}; for (let k in prev) next[k] = prev[k]; next[p.id] = '{{' + n.id + '.' + op.id + '}}'; return next; }); setShowRefPopup(false); };
+                                                                            const clickParam = () => { setBindEnv(prev => { const next = {}; for (let k in prev) next[k] = prev[k]; next[pKey] = '{{' + n.id + '.' + op.id + '}}'; return next; }); setShowRefPopup(false); };
                                                                             return (
                                                                             <div key={op.id} onClick={clickParam}
                                                                                 style={{padding:'6px 10px 6px 28px',cursor:'pointer',color:'var(--accent)',transition:'background 0.1s'}}
@@ -1467,7 +1571,7 @@ export default function ToolOrchestration() {
                                             </div>
                                             )}
                                         </div>
-                                    ));
+                                    ); });
                                 })()}
                             </div>
                             <div style={{
@@ -1836,7 +1940,7 @@ export default function ToolOrchestration() {
                             }}>
                                 <h3 style={{margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text)'}}>
                                     <i className="bi bi-exclamation-triangle" style={{marginRight: 8, color: '#d97706'}}/>
-                                    以下参数未填写
+                                    执行前确认参数
                                 </h3>
                                 <button className="btn-icon" onClick={() => setShowMissingParams(false)} style={{fontSize: 18}}>×</button>
                             </div>
@@ -1852,7 +1956,8 @@ export default function ToolOrchestration() {
                                             <span>{mp.scriptName}</span>
                                         </div>
                                         <label style={{fontSize: 13, fontWeight: 500, color: 'var(--text)'}}>
-                                            {mp.paramName} <span style={{color: '#ef4444'}}>*</span>
+                                            {mp.paramName}
+                                            {mp.required ? <span style={{color: '#ef4444', marginLeft: 4}}>*</span> : <span style={{color: 'var(--text-3)', marginLeft: 6, fontSize: 12, fontWeight: 400}}>（选填）</span>}
                                         </label>
                                         <input type="text" value={mp.currentValue}
                                                onChange={e => {
@@ -1860,7 +1965,7 @@ export default function ToolOrchestration() {
                                                    next[idx] = {...next[idx], currentValue: e.target.value};
                                                    setMissingParams(next);
                                                }}
-                                               placeholder={`输入${mp.paramName}`}
+                                               placeholder={mp.required ? `请输入${mp.paramName}` : `可选，输入${mp.paramName}`}
                                                style={{width:'100%',marginTop:4,padding:'7px 10px',borderRadius:6,border:'1px solid var(--border-2)',background:'var(--surface)',color:'var(--text)',fontSize:13,boxSizing:'border-box'}}/>
                                     </div>
                                 ))}
@@ -1871,7 +1976,11 @@ export default function ToolOrchestration() {
                             }}>
                                 <button className="btn" onClick={() => setShowMissingParams(false)}>取消</button>
                                 <button className="btn btn-default" onClick={() => {
-                                    if (!missingParams.every(mp => mp.currentValue.trim())) { alert('请填写所有必填参数'); return; }
+                                    const missingRequired = missingParams.filter(mp => mp.required && !String(mp.currentValue || '').trim());
+                                    if (missingRequired.length > 0) {
+                                        alert('请填写所有必填参数：' + missingRequired.map(m => m.paramName).join('、'));
+                                        return;
+                                    }
                                     setNodes(prev => {
                                         const updated = prev.map(n => {
                                             const mps = missingParams.filter(mp => mp.nodeId === n.id);

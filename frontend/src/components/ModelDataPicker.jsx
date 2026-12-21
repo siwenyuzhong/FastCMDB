@@ -332,7 +332,7 @@ export default function ModelDataPicker({modelDefinitionId, displayField, modelN
                         )}
                     </div>
                     <div style={{display: 'flex', gap: 8}}>
-                        <button type="button" className="btn btn-sm btn-primary" onClick={applySelection}>
+                        <button type="button" className="btn btn-sm btn-danger-solid" onClick={applySelection}>
                             确定{selectedCount > 0 ? `（${selectedCount}）` : ''}
                         </button>
                         <button type="button" className="btn btn-sm btn-default" onClick={() => setSelected([])}>

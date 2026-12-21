@@ -15269,17 +15269,17 @@ body.sidebar-collapsed .skill-development-page {
     border-top: 1px solid var(--border);
 }
 
-/* 弹窗内的「确定」跟随灰色风格，避免整块区域只剩它是紫色 */
-.model-data-picker-footer .btn-primary {
-    background: rgba(148, 163, 184, 0.28);
-    border-color: #94a3b8;
-    color: var(--text);
+/* 弹窗内「确定」使用红色实心按钮，突出确认动作 */
+.model-data-picker-footer .btn-danger-solid {
+    background: var(--red);
+    border-color: var(--red);
+    color: #fff;
 }
 
-.model-data-picker-footer .btn-primary:hover:not(:disabled) {
-    background: rgba(148, 163, 184, 0.42);
-    border-color: #94a3b8;
-    color: var(--text);
+.model-data-picker-footer .btn-danger-solid:hover:not(:disabled) {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #fff;
 }
 
 .model-data-picker-selection-preview {

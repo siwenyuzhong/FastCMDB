@@ -12,6 +12,24 @@ import shellLogo from '../img/shell.png';
 import windowsLogo from '../img/windows.svg';
 import feishuIcon from '../img/feishu.png';
 import dingtalkIcon from '../img/dingding.png';
+import ModelDataPicker from '../components/ModelDataPicker';
+
+// 绑定模型数据源的参数值可能是 JSON 数组字符串（批量选择），展示时转成更易读文本。
+function formatBoundParamValue(raw) {
+  if (raw === null || raw === undefined) return {text: '', count: 0};
+  const text = String(raw).trim();
+  if (!text) return {text: '', count: 0};
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) {
+        const values = parsed.map(v => String(v));
+        return {text: values.join(', '), count: values.length};
+      }
+    } catch (_) {}
+  }
+  return {text, count: 1};
+}
 
 const scriptLogo = (type) => {
     if (type === 'python' || type === 'py') return pythonLogo;
@@ -1851,18 +1869,62 @@ ${r.ai_suggestion ? `<hr style="border:none;border-top:1px solid #e2e8f0;margin:
                           const values = toolParams[tool.id] || {};
                           return (
                             <div style={{padding: '4px 10px 8px 36px', display: 'flex', flexDirection: 'column', gap: 6, borderBottom: '1px solid var(--border-2)'}}>
-                              {params.map(p => (
-                                <div key={p.name} style={{display: 'flex', alignItems: 'center', gap: 6}}>
-                                  <span style={{fontSize: 12, color: 'var(--text-2)', whiteSpace: 'nowrap', minWidth: 60}}>{p.label || p.name}</span>
+                              {params.map(p => {
+                                const boundModel = p.model_definition_id && p.display_field;
+                                const currentVal = values[p.name] !== undefined ? values[p.name] : (p.default !== undefined ? p.default : '');
+                                return (
+                                <div key={p.name} style={{display: 'flex', alignItems: boundModel ? 'flex-start' : 'center', gap: 6}}>
+                                  <span style={{fontSize: 12, color: 'var(--text-2)', whiteSpace: 'nowrap', minWidth: 60, paddingTop: boundModel ? 4 : 0}}>
+                                    {p.label || p.name}
+                                    {boundModel && (
+                                      <span style={{display: 'block', fontSize: 10, color: 'var(--text-3)', marginTop: 2}}>
+                                        <i className="bi bi-database" style={{marginRight: 2}}/>模型数据
+                                      </span>
+                                    )}
+                                  </span>
                                   {p.password_id ? (
                                     <span style={{flex: 1, fontSize: 12, color: 'var(--text-3)'}}>
                                       <i className="bi bi-key-fill" style={{color: '#ef4444', marginRight: 4}}/>
                                       已绑定密码「{p.password_name || p.password_id}」，执行时由服务端解密注入
                                     </span>
+                                  ) : boundModel ? (
+                                    <div style={{flex: 1, minWidth: 0}} onClick={e => e.stopPropagation()}>
+                                      <div style={{
+                                        display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '4px 8px', borderRadius: 4,
+                                        border: '1px solid var(--border-2)', background: 'var(--surface-2)',
+                                        color: currentVal ? 'var(--text)' : 'var(--text-3)', fontSize: 12, boxSizing: 'border-box', minHeight: 28,
+                                      }}>
+                                        <i className="bi bi-lock" style={{fontSize: 11, color: 'var(--text-3)', flexShrink: 0}}/>
+                                        <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                                          {(() => {
+                                            const bound = formatBoundParamValue(currentVal);
+                                            if (!bound.text) return '请从模型数据中选择';
+                                            if (p.secret) return '••••••••';
+                                            return bound.count > 1 ? `已选 ${bound.count} 项：${bound.text}` : bound.text;
+                                          })()}
+                                        </span>
+                                        {currentVal && (
+                                          <button type="button"
+                                            onClick={() => setToolParams(prev => ({...prev, [tool.id]: {...(prev[tool.id] || {}), [p.name]: ''}}))}
+                                            title="清除已选值"
+                                            style={{border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 0, display: 'inline-flex'}}>
+                                            <i className="bi bi-x-circle" style={{fontSize: 12}}/>
+                                          </button>
+                                        )}
+                                      </div>
+                                      <ModelDataPicker
+                                        modelDefinitionId={p.model_definition_id}
+                                        displayField={p.display_field}
+                                        modelName={p.model_name}
+                                        displayFieldLabel={p.display_field_label}
+                                        value={currentVal || ''}
+                                        onChange={v => setToolParams(prev => ({...prev, [tool.id]: {...(prev[tool.id] || {}), [p.name]: v}}))}
+                                      />
+                                    </div>
                                   ) : (
                                     <input type={p.type === 'password' ? 'password' : 'text'}
                                       placeholder={p.description || p.name}
-                                      value={values[p.name] !== undefined ? values[p.name] : (p.default !== undefined ? p.default : '')}
+                                      value={currentVal}
                                       onChange={e => {
                                         const v = e.target.value;
                                         setToolParams(prev => ({...prev, [tool.id]: {...(prev[tool.id] || {}), [p.name]: v}}));
@@ -1870,9 +1932,9 @@ ${r.ai_suggestion ? `<hr style="border:none;border-top:1px solid #e2e8f0;margin:
                                       onClick={e => e.stopPropagation()}
                                       style={{flex: 1, fontSize: 12, padding: '3px 6px', border: '1px solid var(--border-2)', borderRadius: 4, background: 'transparent', color: 'var(--text)'}}/>
                                   )}
-                                  {p.required && !p.password_id && <span style={{fontSize: 11, color: '#ef4444'}}>*</span>}
+                                  {p.required && !p.password_id && <span style={{fontSize: 11, color: '#ef4444', paddingTop: boundModel ? 6 : 0}}>*</span>}
                                 </div>
-                              ))}
+                              ); })}
                             </div>
                           );
                         })()}
